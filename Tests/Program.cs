@@ -214,12 +214,39 @@ try {
     await fake;
     Check(hashes.Count == 2 && hashes[0] == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)));
     Console.WriteLine("Passed low-battery stop before copying and hashes reported for the download log.");
+    foreach (bool disconnect in new[] { false, true }) {
+        var memory = new MemoryArchive();
+        fake = simulator.Simulate(payload, disconnect, true);
+        try { Check(camera.Batch(memory, items => items.Take(2)) == 2 && !disconnect); }
+        catch (EndOfStreamException) when (disconnect) { }
+        await fake;
+        Check(memory.Files["02_12_2026/IMG_0001.CR2"].SequenceEqual(payload) && memory.Open == 0);
+        Check(memory.Files.ContainsKey("Undated/IMG_0001.JPG") == !disconnect);
+    }
+    Console.WriteLine("Passed batch into a non-file archive, including an interrupted second file.");
     Console.WriteLine("Passed large transfer, interruption, hash mismatch, cleanup and overwrite tests.");
 } finally { root.Delete(true); }
 
+// A destination that is not a file system, standing in for Android's picked folder and gallery.
+sealed class MemoryArchive : IArchive
+{
+    public readonly Dictionary<string, byte[]> Files = [];
+    public int Open;
+    public bool Exists(string folder, string name) => Files.ContainsKey(Describe(folder, name));
+    public string Describe(string folder, string name) => folder + "/" + name;
+    public IPendingFile Create(string folder, string name) { Open++; return new Pending(this, Describe(folder, name)); }
 
-
-
-
-
-
+    sealed class Pending(MemoryArchive archive, string key) : IPendingFile
+    {
+        readonly MemoryStream data = new();
+        public Stream Output => data;
+        public string Commit()
+        {
+            if (!archive.Files.TryAdd(key, data.ToArray())) throw new IOException("Exists");
+            return key;
+        }
+        // Uncommitted data is simply dropped; Open counts files not yet disposed.
+        public void Dispose() { if (disposed) return; disposed = true; archive.Open--; }
+        bool disposed;
+    }
+}

@@ -29,7 +29,10 @@ public static class Inventory
             yield return new(file.Name, file.Length, Path.GetRelativePath(root, file.FullName)) { LocalPath = file.FullName };
     }
 
-    public static Result[] Compare(IEnumerable<Entry> card, IEnumerable<Entry>? archive, CancellationToken token = default)
+    /// <param name="open">Opens an archive copy for the CR2 trailer check. Default: the file at its LocalPath.
+    /// Android passes a content-resolver reader; a stream that cannot seek skips the check.</param>
+    public static Result[] Compare(IEnumerable<Entry> card, IEnumerable<Entry>? archive, CancellationToken token = default,
+        Func<Entry, Stream>? open = null)
     {
         token.ThrowIfCancellationRequested();
         var index = archive?.ToLookup(x => {
@@ -53,19 +56,20 @@ public static class Inventory
                 (null, _) or (_, null) => "Unknown size",
                 (long n, long size) when n == size => "Match",
                 (long n, long size) when size < n => "Possibly incomplete",
-                (long n, long size) when HasCanonTrailer(local, n, size) => "Canon metadata appended",
+                (long n, long size) when HasCanonTrailer(local, n, size, open) => "Canon metadata appended",
                 _ => "Larger"
             };
             return new Result(f, status, candidates);
         }).ToArray();
     }
 
-    static bool HasCanonTrailer(Entry local, long offset, long size)
+    static bool HasCanonTrailer(Entry local, long offset, long size, Func<Entry, Stream>? open)
     {
         // Observed EOS 80D layout: 28-byte header, declared payload, 64-byte footer.
         if (local.LocalPath == null || !local.Name.EndsWith(".cr2", StringComparison.OrdinalIgnoreCase)
             || offset < 2 || size - offset <= 92) return false;
-        using var stream = File.OpenRead(local.LocalPath);
+        using var stream = open?.Invoke(local) ?? File.OpenRead(local.LocalPath);
+        if (!stream.CanSeek) return false;
         if (stream.Length != size) throw new IOException($"File changed during comparison: {local.Path}");
         Span<byte> header = stackalloc byte[30];
         Span<byte> footer = stackalloc byte[64];
@@ -247,18 +251,28 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
 
     public string Download(string name, string destination, string? reference = null, Action<string>? progress = null)
     {
-        if (File.Exists(destination)) throw new IOException($"Destination already exists: {destination}");
+        var full = Path.GetFullPath(destination);
+        var archive = new FolderArchive(Path.GetDirectoryName(full)!);
+        var file = Path.GetFileName(full);
+        if (archive.Exists("", file)) throw new IOException($"Destination already exists: {destination}");
         var expected = reference == null ? null : Hash(reference);
         string? hash = null;
         Session(progress, (s, files) => {
             var matches = files.Where(f => f.file.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length != 1) throw new IOException($"Expected one camera file named {name}, found {matches.Length}.");
-            hash = Save(s, matches[0], destination, expected, progress);
+            hash = Save(s, matches[0], archive, "", file, expected, progress).hash;
         });
         return hash!;
     }
 
     public int Batch(string root, Func<List<Entry>, IEnumerable<Entry>> select, Action<string>? progress = null,
+        Action<TransferProgress>? transfer = null, CancellationToken token = default, Action<Entry,string,string>? onSaved = null,
+        Func<BatteryCheck,bool>? beforeCopy = null) =>
+        Batch(new FolderArchive(root), select, progress, transfer, token, onSaved, beforeCopy);
+
+    /// <summary>Copies the selected files into dated folders of the archive in one session.
+    /// onSaved receives the file, its archive location and its SHA-256.</summary>
+    public int Batch(IArchive archive, Func<List<Entry>, IEnumerable<Entry>> select, Action<string>? progress = null,
         Action<TransferProgress>? transfer = null, CancellationToken token = default, Action<Entry,string,string>? onSaved = null,
         Func<BatteryCheck,bool>? beforeCopy = null)
     {
@@ -267,14 +281,15 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
             var selected = select(files.Select(x => x.file).ToList()).Select(x => x.Path).ToHashSet();
             var jobs = files.Where(x => selected.Contains(x.file.Path)).ToList();
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string Target(Entry file) => Path.Combine(root, file.DateFolder, file.Name);
+            string Target(Entry file) => archive.Describe(file.DateFolder, file.Name);
             foreach (var (file, _) in jobs) {
                 token.ThrowIfCancellationRequested();
                 if (file.Name is "." or ".." || file.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                    || file.Name.IndexOfAny(['/', '\\', ':']) >= 0
                     || file.Name.TrimEnd(' ', '.') != file.Name || string.IsNullOrWhiteSpace(file.Name))
                     throw new IOException("Invalid camera filename.");
                 if (!targets.Add(Target(file))) throw new IOException($"Duplicate destination: {Target(file)}");
-                if (File.Exists(Target(file))) throw new IOException($"Destination already exists: {Target(file)}");
+                if (archive.Exists(file.DateFolder, file.Name)) throw new IOException($"Destination already exists: {Target(file)}");
                 if (file.Size is not > 0) throw new IOException($"Unknown or empty size: {file.Name}");
             }
             long total = jobs.Sum(j => j.file.Size!.Value);
@@ -283,47 +298,35 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
             long completed = 0;
             foreach (var job in jobs) {
                 token.ThrowIfCancellationRequested();
-                var path = Target(job.file);
-                progress?.Invoke($"[{saved + 1}/{jobs.Count}] {path}");
+                progress?.Invoke($"[{saved + 1}/{jobs.Count}] {Target(job.file)}");
                 void Report(long current) => transfer?.Invoke(new(job.file.Name, saved + 1, jobs.Count, completed + current, total));
                 Report(0);
-                var hash = Save(s, job, path, null, progress, Report, token);
+                var (hash, location) = Save(s, job, archive, job.file.DateFolder, job.file.Name, null, progress, Report, token);
                 completed += job.file.Size!.Value;
                 saved++;
-                onSaved?.Invoke(job.file, Path.GetFullPath(path), hash);
-                progress?.Invoke($"Saved {path} SHA-256 {hash}");
+                onSaved?.Invoke(job.file, location, hash);
+                progress?.Invoke($"Saved {location} SHA-256 {hash}");
             }
         }, token);
         return saved;
     }
 
-    string Save(Stream s, (Entry file, uint handle) job, string destination, string? expected, Action<string>? progress, Action<long>? transfer = null, CancellationToken token = default)
+    (string hash, string location) Save(Stream s, (Entry file, uint handle) job, IArchive archive, string folder, string name,
+        string? expected, Action<string>? progress, Action<long>? transfer = null, CancellationToken token = default)
     {
         if (job.file.Size is not > 0) throw new IOException("Camera file size unavailable or empty.");
-        var target = Path.GetFullPath(destination);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var temp = target + "." + Guid.NewGuid().ToString("N") + ".part";
-        bool created = false;
-        try {
-            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-                created = true;
-                GetObject(s, job.handle, output, job.file.Size.Value, progress, transfer, token);
-                token.ThrowIfCancellationRequested();
-                output.Flush(true);
-            }
-            var actual = Hash(temp, token);
-            if (expected != null && actual != expected)
-                throw new InvalidDataException($"SHA-256 mismatch. Received {actual}, expected {expected}.");
-            token.ThrowIfCancellationRequested();
-            File.Move(temp, target);
-            return actual;
-        } catch {
-            if (created) File.Delete(temp);
-            throw;
-        }
+        using var pending = archive.Create(folder, name);
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        GetObject(s, job.handle, pending.Output, hash, job.file.Size.Value, progress, transfer, token);
+        token.ThrowIfCancellationRequested();
+        var actual = Convert.ToHexString(hash.GetHashAndReset());
+        if (expected != null && actual != expected)
+            throw new InvalidDataException($"SHA-256 mismatch. Received {actual}, expected {expected}.");
+        token.ThrowIfCancellationRequested();
+        return (actual, pending.Commit());
     }
 
-    void GetObject(Stream s, uint handle, Stream output, long size, Action<string>? progress, Action<long>? transfer, CancellationToken token)
+    void GetObject(Stream s, uint handle, Stream output, System.Security.Cryptography.IncrementalHash hash, long size, Action<string>? progress, Action<long>? transfer, CancellationToken token)
     {
         uint tx = transaction++;
         Send(s, 6, w => { w.Write(1u); w.Write((ushort)0x1009); w.Write(tx); w.Write(handle); });
@@ -359,6 +362,7 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
                 int count = (int)Math.Min(remaining, buffer.Length);
                 s.ReadExactly(buffer, 0, count);
                 output.Write(buffer, 0, count);
+                hash.AppendData(buffer, 0, count);
                 remaining -= count;
                 written += count;
                 if (written >= next || written == size) {

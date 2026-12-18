@@ -6,7 +6,7 @@ namespace Beamly;
 /// <summary>
 /// Remembers the SHA-256 of every file Beamly downloads, keyed by its archive path,
 /// so the archive copy can be checked again before the card is formatted.
-/// One line per file: hash, camera bytes, UTC time saved, full path (Windows paths cannot contain tabs).
+/// One line per file: hash, camera bytes, UTC time saved, location (a full Windows path or an Android document location).
 /// </summary>
 public sealed class DownloadLog(string path)
 {
@@ -15,7 +15,10 @@ public sealed class DownloadLog(string path)
     public void Add(string file, long size, string hash)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.AppendAllText(path, $"{hash}\t{size}\t{DateTime.UtcNow:O}\t{Path.GetFullPath(file)}{Environment.NewLine}");
+        // Windows paths are normalised; other keys (Android document locations) are kept as given.
+        var location = Path.IsPathFullyQualified(file) ? Path.GetFullPath(file) : file;
+        if (location.Contains('\t') || location.Contains('\n')) throw new ArgumentException("Invalid archive location.");
+        File.AppendAllText(path, $"{hash}\t{size}\t{DateTime.UtcNow:O}\t{location}{Environment.NewLine}");
     }
 
     public Dictionary<string, Saved> Read()
@@ -46,9 +49,14 @@ public static class FormatCheck
     /// (or carries only an appended Canon trailer). Copies Beamly downloaded are also re-hashed: the first
     /// camera-size bytes must still equal the hash recorded at download time.
     /// </summary>
+    /// <param name="key">The archive copy's download-log key. Default: its full Windows path.</param>
+    /// <param name="open">Opens the archive copy for reading. Default: the file at its Windows path.</param>
     public static FormatReport Run(Result[] rows, IReadOnlyDictionary<string, DownloadLog.Saved> log,
-        CancellationToken token = default, Action<int, int>? progress = null)
+        CancellationToken token = default, Action<int, int>? progress = null,
+        Func<Entry, string?>? key = null, Func<Entry, Stream>? open = null)
     {
+        key ??= e => e.LocalPath == null ? null : Path.GetFullPath(e.LocalPath);
+        open ??= e => File.OpenRead(e.LocalPath!);
         int verified = 0, sizeOnly = 0;
         var notSafe = new List<Result>();
         var changed = new List<Result>();
@@ -56,19 +64,20 @@ public static class FormatCheck
             token.ThrowIfCancellationRequested();
             progress?.Invoke(i + 1, rows.Length);
             var row = rows[i];
-            var local = row.Locations.FirstOrDefault()?.LocalPath;
-            if (!Archived(row) || local == null || row.File.Size is not long size) { notSafe.Add(row); continue; }
-            if (!log.TryGetValue(Path.GetFullPath(local), out var saved) || saved.Size != size) { sizeOnly++; continue; }
-            if (PrefixHash(local, size, token) == saved.Hash) verified++;
+            var copy = row.Locations.FirstOrDefault();
+            var id = copy == null ? null : key(copy);
+            if (!Archived(row) || copy == null || row.File.Size is not long size) { notSafe.Add(row); continue; }
+            if (id == null || !log.TryGetValue(id, out var saved) || saved.Size != size) { sizeOnly++; continue; }
+            string actual;
+            using (var stream = open(copy)) actual = PrefixHash(stream, size, token);
+            if (actual == saved.Hash) verified++;
             else { notSafe.Add(row); changed.Add(row); }
         }
         return new(rows.Length, verified, sizeOnly, notSafe.ToArray(), changed.ToArray());
     }
 
-    static string PrefixHash(string path, long length, CancellationToken token)
+    static string PrefixHash(Stream file, long length, CancellationToken token)
     {
-        using var file = File.OpenRead(path);
-        if (file.Length < length) return "";
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[1 << 20];
         for (long left = length; left > 0;) {
