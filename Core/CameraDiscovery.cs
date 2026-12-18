@@ -49,11 +49,17 @@ public static class CameraDiscovery
         return null;
     }
 
+    /// <summary>Optional diagnostics: replies skipped and errors that discovery otherwise treats as "not found".</summary>
+    public static Action<string>? Log;
+
+    // The mask comes from the prefix length: Android reports IPv4Mask as 0.0.0.0.
     static bool Local(IPAddress remote, UnicastIPAddressInformation local)
     {
-        var network = new System.Net.IPNetwork(
-            new IPAddress(local.Address.GetAddressBytes().Zip(local.IPv4Mask.GetAddressBytes(),(a,b)=>(byte)(a&b)).ToArray()),
-            local.PrefixLength);
+        int prefix = Math.Clamp(local.PrefixLength, 0, 32);
+        uint mask = prefix == 0 ? 0 : uint.MaxValue << (32 - prefix);
+        var bytes = local.Address.GetAddressBytes();
+        uint address = (uint)(bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]) & mask;
+        var network = new System.Net.IPNetwork(new IPAddress([(byte)(address >> 24), (byte)(address >> 16), (byte)(address >> 8), (byte)address]), prefix);
         return network.Contains(remote) && !remote.Equals(local.Address) && !IPAddress.IsLoopback(remote);
     }
 
@@ -78,11 +84,13 @@ public static class CameraDiscovery
             while (!token.IsCancellationRequested) {
                 var reply = await udp.ReceiveAsync(token);
                 var sender = reply.RemoteEndPoint.Address;
-                if (!Local(sender,local)) continue;
+                if (!Local(sender,local)) { Log?.Invoke($"Ignored reply from {sender} on {local.Address}/{local.PrefixLength}"); continue; }
                 if (Description(Encoding.ASCII.GetString(reply.Buffer),sender) is { } uri)
                     await inspect(uri,announcements ? "Announcement" : "M-SEARCH");
             }
-        } catch (Exception e) when (e is SocketException or OperationCanceledException or NetworkInformationException) { }
+        } catch (Exception e) when (e is SocketException or OperationCanceledException or NetworkInformationException) {
+            if (e is not OperationCanceledException) Log?.Invoke($"{(announcements ? "Listen" : "Search")} on {local.Address}: {e.Message}");
+        }
     }
 
     public static async Task<FoundCamera[]> FindAsync(string? saved, Guid? preferred, CancellationToken token)
@@ -101,7 +109,10 @@ public static class CameraDiscovery
                 found[item.Id] = item;
                 if (item.Id == preferred) timeout.Cancel();
                 else if (preferred == null && found.Count == 1) timeout.CancelAfter(650);
-            } catch (Exception e) when (e is HttpRequestException or OperationCanceledException or XmlException or IOException) { seen.TryRemove(uri,out _); }
+            } catch (Exception e) when (e is HttpRequestException or OperationCanceledException or XmlException or IOException) {
+                if (e is not OperationCanceledException) Log?.Invoke($"Description {uri}: {e.Message}");
+                seen.TryRemove(uri,out _);
+            }
         }
 
         var adapters = NetworkInterface.GetAllNetworkInterfaces()

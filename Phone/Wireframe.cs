@@ -31,6 +31,8 @@ sealed class Wireframe : View
     public bool Active
     {
         set {
+            // Screens set this on every progress update; only a change of state may restart the spin.
+            if (value == active) return;
             active = value;
             if (active) { started = Java.Lang.JavaSystem.CurrentTimeMillis(); PostInvalidateOnAnimation(); }
             else { angle = -.67; Invalidate(); }

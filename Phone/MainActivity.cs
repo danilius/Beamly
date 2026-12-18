@@ -10,7 +10,8 @@ using Beamly.Phone;
 using Color = Android.Graphics.Color;
 using CameraResult = Beamly.Result;
 
-[assembly: Application(Label = "Beamly")]
+// Cameras describe themselves over plain HTTP on the local network, which Android blocks by default.
+[assembly: Application(Label = "Beamly", UsesCleartextTraffic = true)]
 [assembly: UsesPermission(Android.Manifest.Permission.Internet)]
 [assembly: UsesPermission(Android.Manifest.Permission.AccessNetworkState)]
 [assembly: UsesPermission(Android.Manifest.Permission.ChangeNetworkState)]
@@ -56,6 +57,7 @@ public class MainActivity : Activity
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
+        CameraDiscovery.Log = message => Android.Util.Log.Debug("Beamly", message);
         Window!.SetStatusBarColor(Look.Bar);
         Window.SetNavigationBarColor(Look.Page);
         var root = Look.Column(this);
@@ -148,12 +150,16 @@ public class MainActivity : Activity
         title = Look.Text(this, "BEAMLY", 18, Look.Bright, heading: true);
         title.LetterSpacing = .06f;
         row.AddView(title);
-        row.AddView(Look.Spacer(this));
+        // Lamp and status share the space left of the gear; the status shortens rather than push the gear off screen.
+        var state = Look.Row(this);
+        state.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
         lamp = Look.Text(this, "●", 11, Look.Idle);
-        row.AddView(lamp);
+        state.AddView(lamp);
         link = Look.Text(this, "", 12);
         link.SetSingleLine();
-        row.AddView(link.Margins(5, 0, 8, 0, wrap: true));
+        link.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+        state.AddView(link.Margins(5, 0, 8, 0, wrap: true));
+        row.AddView(state, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = this.Dp(8) });
         var gear = Look.Text(this, "⚙", 20, Look.Fore);
         gear.Click += (_, _) => Show(screen == Screen.Settings ? Screen.Main : Screen.Settings);
         row.AddView(gear);
@@ -179,7 +185,8 @@ public class MainActivity : Activity
         row.SetGravity(GravityFlags.CenterVertical);
         summary = Look.Text(this, text, 12, Look.Muted);
         summary.SetSingleLine();
-        row.AddView(summary, Look.Weight());
+        summary.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+        row.AddView(summary, new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = this.Dp(8) });
         row.AddView(Look.Hazard(this, 5));
         return row;
     }
@@ -390,7 +397,7 @@ public class MainActivity : Activity
         list.ItemClick += (_, e) => {
             var row = adapter[e.Position];
             if (!chosen.Remove(row)) chosen.Add(row);
-            save.Text = chosen.Count > 0 ? $"Download selected ({chosen.Count})" : "Download selected";
+            save.Text = chosen.Count > 0 ? $"Download ({chosen.Count})" : "Download selected";
             adapter.NotifyDataSetChanged();
         };
         string? shown = null;
@@ -512,7 +519,7 @@ public class MainActivity : Activity
             int total = order?.Count ?? 0;
             label.Text = total == 0 ? (Work.Running ? "Loading…" : "No previews") : $"{pageIndex + 1} / {(total + PageSize - 1) / PageSize}";
             tiles.Items = pages.GetValueOrDefault(pageIndex) ?? [];
-            get.Text = picked.Count > 0 ? $"Download selected ({picked.Count})" : "Download selected";
+            get.Text = picked.Count > 0 ? $"Download ({picked.Count})" : "Download selected";
             Look.Enable(get, picked.Count > 0 && !Work.Running);
             summary.Text = Work.Running ? Work.Status : $"{PageSize} per page";
         };
