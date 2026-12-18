@@ -828,8 +828,11 @@ public class MainActivity : Activity
     void CameraWifiChanged() => RunOnUiThread(() => {
         Refresh();
         var network = CameraWifi.Network;
-        if (network != null && !network.Equals(lastCameraNetwork) && screen == Screen.Settings) discoverButton?.PerformClick();
+        bool changed = !Equals(network, lastCameraNetwork);
+        if (network != null && changed && screen == Screen.Settings) discoverButton?.PerformClick();
         lastCameraNetwork = network;
+        // Joining or losing the camera's Wi-Fi changes whether the camera can answer: check now rather than at the next interval.
+        if (changed) ScheduleCheck(network != null ? 1500 : 0);
     });
 
     View SettingsScreen()

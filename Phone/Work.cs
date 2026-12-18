@@ -80,7 +80,7 @@ static class Work
     /// <summary>Whether the camera answered last time: drives the dot beside its name.</summary>
     public static Reach Connection = Reach.Unknown;
     public static Color Lamp => Connection switch {
-        Reach.Online => Look.Good, Reach.Offline => Look.Coral, Reach.Checking => Look.AmberText, _ => Look.Idle
+        Reach.Online => Look.Good, Reach.Offline => Look.Fault, Reach.Checking => Look.AmberText, _ => Look.Idle
     };
     public static double Progress;
     public static bool Copying, Busy;
@@ -386,15 +386,18 @@ static class Work
         var host = Store.Host(c);
         if (Running || Feeding || !System.Net.IPAddress.TryParse(host, out _)) return;
         if (Connection != Reach.Online) { Mark(Reach.Checking); Notify(); }
-        bool ok;
+        FoundCamera? found;
         try {
-            ok = await Task.Run(async () => {
+            found = await Task.Run(async () => {
                 CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
                 using var route = new WifiRoute(c);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                return await CameraDiscovery.CheckAsync(host, timeout.Token) != null;
+                return await CameraDiscovery.CheckAsync(host, timeout.Token);
             });
-        } catch (Exception) { ok = false; }
+        } catch (Exception) { found = null; }
+        bool ok = found != null;
+        // The camera's description names its model, so the title shows it as soon as the camera answers.
+        if (found != null && found.Model.Length > 0) CameraName = found.Model.StartsWith("Canon ") ? found.Model[6..] : found.Model;
         if (Running || Feeding) return;
         Mark(ok ? Reach.Online : Reach.Offline);
         Notify();

@@ -18,7 +18,7 @@ static class Look
         Fore = Color.ParseColor("#D3DBE4"), Bright = Color.White, Muted = Color.ParseColor("#B6C1CD"),
         Label = Color.ParseColor("#97A3AE"), Dim = Color.ParseColor("#7D8792"), RowA = Color.ParseColor("#20262D"),
         RowB = Color.ParseColor("#282F37"), Header = Color.ParseColor("#363E47"), Tab = Color.ParseColor("#2A3038"),
-        Good = Color.ParseColor("#7CD67C"), Coral = Color.Coral, Idle = Color.LightSlateGray, ReadoutLabel = Color.ParseColor("#B0C4DE"),
+        Good = Color.ParseColor("#7CD67C"), Coral = Color.Coral, Fault = Color.ParseColor("#E5484D"), Idle = Color.LightSlateGray, ReadoutLabel = Color.ParseColor("#B0C4DE"),
         Ink = Color.ParseColor("#121418");
 
     // Android has no Bahnschrift; its built-in condensed face carries the same industrial lettering.
