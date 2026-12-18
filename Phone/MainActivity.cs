@@ -476,6 +476,16 @@ public class MainActivity : Activity
         RunOnUiThread(() => refresh?.Invoke());
     }
 
+    // Page arrows: large enough to hit with a thumb, without the font's extra line padding.
+    TextView Chevron(string mark)
+    {
+        var view = Look.Text(this, mark, 66, Look.Amber, heading: true);
+        view.SetIncludeFontPadding(false);
+        view.Gravity = GravityFlags.Center;
+        view.SetMinWidth(this.Dp(56));
+        return view;
+    }
+
     View ThumbsScreen()
     {
         var page = Look.Column(this);
@@ -485,12 +495,12 @@ public class MainActivity : Activity
         var reload = Look.Text(this, "⟳", 20, Look.Fore);
         reload.Click += (_, _) => { if (Work.Running) return; pages.Clear(); picked.Clear(); order = null; _ = LoadPage(0); };
         tools.AddView(reload);
-        var previous = Look.Text(this, "«", 22, Look.Amber, heading: true);
+        var previous = Chevron("«");
         previous.Click += (_, _) => { if (!Work.Running && pageIndex > 0) _ = LoadPage(pageIndex - 1); };
         tools.AddView(previous.Margins(16, 0, 8, 0, wrap: true));
         var label = Look.Text(this, "", 14);
         tools.AddView(label);
-        var next = Look.Text(this, "»", 22, Look.Amber, heading: true);
+        var next = Chevron("»");
         next.Click += (_, _) => { if (!Work.Running && order != null && (pageIndex + 1) * PageSize < order.Count) _ = LoadPage(pageIndex + 1); };
         tools.AddView(next.Margins(8, 0, 0, 0, wrap: true));
         tools.AddView(Look.Spacer(this));
