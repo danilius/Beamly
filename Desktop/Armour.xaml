@@ -15,10 +15,10 @@
      <Path Fill="#101316" Stroke="#626A73" Data="M41,8H73V11H41Z M13,125H26V128H13Z M120,125H133V128H120Z"/>
      <Path x:Name="Slashes" Fill="#AAB2BA" Data="M106,14 L112,5 H118 L112,14Z M115,14 L121,5 H127 L121,14Z M124,14 L130,5 H136 L130,14Z"/>
      <Path x:Name="Bezel" Fill="#090C10" Stroke="#858E96" StrokeThickness="1.2" Data="M7,18 H139 V106 L130,115 H7Z"/>
-     <Image Source="{TemplateBinding Tag}" Canvas.Left="8" Canvas.Top="19" Width="130" Height="95" Stretch="Uniform">
+     <Image Name="PreviewImage" Source="{TemplateBinding Tag}" Canvas.Left="8" Canvas.Top="19" Width="130" Height="95" Stretch="Uniform">
       <Image.Clip><PathGeometry Figures="M0,0 H130 V86 L121,95 H0 Z"/></Image.Clip>
      </Image>
-     <TextBlock Name="Fallback" Text="No preview" Foreground="#B2BDC8" Canvas.Top="58" Width="146" TextAlignment="Center" Visibility="Collapsed"/>
+     <TextBlock Name="Fallback" Text="{Binding}" Foreground="#B2BDC8" Canvas.Top="58" Width="146" TextAlignment="Center" Visibility="Collapsed"/>
      <Path Fill="#07090B" Data="M1,11 L12,1 H37 V27 L24,39 H1Z"/>
      <Path x:Name="Housing" Fill="{StaticResource Gunmetal}" Stroke="#90959A" Data="M1,10 L10,1 H34 V25 L23,36 H1Z"/>
      <Rectangle Canvas.Top="8" Canvas.Left="8" Width="20" Height="20" RadiusX="3" RadiusY="3" Fill="#101316" Stroke="#878F96" StrokeThickness="1.4"/>
