@@ -5,7 +5,7 @@ namespace Beamly;
 public record CameraStorage(string Description, ulong? Capacity, ulong? Free);
 public record CameraInfo(string Manufacturer, string Model, string Version, string Serial,
     ushort[] Operations, ushort[] Properties, IReadOnlyList<CameraStorage> Cards,
-    int? Battery, string? Clock);
+    int? Battery, string? Clock, TimeSpan? ClockDrift = null, TimeSpan? ZoneOffset = null);
 
 public sealed partial class Camera
 {
@@ -62,36 +62,88 @@ public sealed partial class Camera
                 try { return Request(s,op,args); }
                 catch (ResponseError) { return []; }
             }
-            byte[] Property(ushort code) => properties.Contains(code) ? Try(0x1015,code) : [];
-            var level = Property(0x5001);
-            // The 80D refuses GetDevicePropValue but its UINT8 battery descriptor carries the current value.
-            if (level.Length == 0 && properties.Contains((ushort)0x5001) && Try(0x1014,0x5001) is [_,_,2,0,_,_,var current,..])
-                level = [current];
-            int? battery = level is [<= 100] ? level[0] : null;
-            var time = Property(0x5011);
+            var battery = properties.Contains((ushort)0x5001) ? Battery(s) : null;
+            var time = properties.Contains((ushort)0x5011) ? Try(0x1015,0x5011) : [];
             string? clock = null;
+            TimeSpan? drift = null, zone = null;
             if (time.Length > 0) {
                 using var value = new BinaryReader(new MemoryStream(time));
                 clock = PtpText(value);
             }
             // EOS bodies report their clock only through the event list, after remote and event modes are enabled.
-            bool Enable(ushort op)
-            {
-                if (!operations.Contains(op)) return false;
-                try { Request(s,op,1); return true; }
-                catch (ResponseError) { return false; }
-            }
-            if (clock == null && operations.Contains((ushort)0x9116) && Enable(0x9114) && Enable(0x9115)) {
+            if (clock == null && EnableEvents(s,operations)) {
                 for (int attempt = 0; attempt < 3 && clock == null; attempt++) {
                     token.ThrowIfCancellationRequested();
                     if (attempt > 0) Thread.Sleep(300);
-                    clock = EosClock(Try(0x9116));
+                    var (local,utc) = EosTimes(Try(0x9116));
+                    if (local is not DateTime shown) continue;
+                    clock = shown.ToString("yyyyMMdd'T'HHmmss",System.Globalization.CultureInfo.InvariantCulture);
+                    if (utc is DateTime camera) {
+                        drift = camera - DateTime.UtcNow;
+                        zone = shown - camera;
+                    }
                 }
             }
             if (log != null) InspectEos(s,operations,log);
-            info = new(maker,model,version,serial,operations,properties,cards,battery,clock);
+            info = new(maker,model,version,serial,operations,properties,cards,battery,clock,drift,zone);
         },token,skipScan:true);
         return info!;
     }
 }
 
+public sealed partial class Camera
+{
+    // The 80D refuses GetDevicePropValue (0x1015) for the battery, but its UINT8
+    // descriptor (0x1014) carries the current level.
+    int? Battery(Stream s)
+    {
+        byte[] level;
+        try { level = Request(s,0x1015,0x5001); }
+        catch (ResponseError) {
+            try { level = Request(s,0x1014,0x5001) is [_,_,2,0,_,_,var current,..] ? [current] : []; }
+            catch (ResponseError) { level = []; }
+        }
+        return level is [<= 100] ? level[0] : null;
+    }
+
+    bool EnableEvents(Stream s, ushort[] operations)
+    {
+        if (!operations.Contains((ushort)0x9114) || !operations.Contains((ushort)0x9115)
+            || !operations.Contains((ushort)0x9116)) return false;
+        try { Request(s,0x9114,1); Request(s,0x9115,1); return true; }
+        catch (ResponseError) { return false; }
+    }
+
+    /// <summary>
+    /// Sets the camera clock from this PC. Only the time is written: the camera's time zone and
+    /// daylight saving settings are left as they are. Returns the camera's UTC time read back afterwards.
+    /// </summary>
+    public DateTime? SetClock(CancellationToken token = default)
+    {
+        DateTime? result = null;
+        Session(null, (s,_) => {
+            using var r = new BinaryReader(new MemoryStream(Request(s,0x1001)));
+            r.BaseStream.Position = 8;
+            PtpText(r);
+            r.ReadUInt16();
+            var operations = Codes(r);
+            if (!operations.Contains((ushort)0x9110) || !EnableEvents(s,operations))
+                throw new IOException("This camera does not accept clock changes over Wi-Fi.");
+            var (local,utc) = EosTimes(Request(s,0x9116));
+            if (local == null) throw new IOException("The camera did not report its clock.");
+            // Prefer the UTC clock (0xD17C) where the body has one; the camera derives local time from it.
+            var now = DateTime.UtcNow;
+            uint prop = utc != null ? 0xd17cu : 0xd113u;
+            var value = utc != null ? now : DateTime.SpecifyKind(now.ToLocalTime(),DateTimeKind.Unspecified);
+            var seconds = (uint)Math.Round((value - DateTime.UnixEpoch).TotalSeconds);
+            token.ThrowIfCancellationRequested();
+            RequestOut(s,0x9110,[..BitConverter.GetBytes(12u),..BitConverter.GetBytes(prop),..BitConverter.GetBytes(seconds)]);
+            for (int attempt = 0; attempt < 5 && result == null; attempt++) {
+                Thread.Sleep(300);
+                var (newLocal,newUtc) = EosTimes(Request(s,0x9116));
+                result = utc != null ? newUtc : newLocal?.Add(now - value);
+            }
+        },token,skipScan:true);
+        return result;
+    }
+}

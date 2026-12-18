@@ -31,6 +31,13 @@ if (args is ["--camera-info", var address]) {
     return;
 }
 
+// Writes this PC's time to the camera: the same call as the desktop Set camera clock button.
+if (args is ["--set-clock", var clockHost]) {
+    var after = new Camera(clockHost, Inventory.Identity(Inventory.Profile())).SetClock();
+    Console.WriteLine(after is DateTime utc ? $"Camera UTC now {utc:yyyy-MM-dd HH:mm:ss}, PC UTC {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}" : "Clock set; new time not reported.");
+    return;
+}
+
 if (args is ["--probe-thumbnail", var ip, var name]) {
     var profile = Inventory.Profile();
     var live = new Camera(ip, Inventory.Identity(profile));
@@ -52,7 +59,9 @@ Check(CameraDiscovery.Description(announce.Replace("/upnp/","/other/"),sender) =
 var udn = Guid.NewGuid();
 string description = $"<root xmlns='urn:schemas-upnp-org:device-1-0'><device><manufacturer>Canon</manufacturer><modelName>Canon EOS 80D</modelName><UDN>uuid:{udn}</UDN></device></root>";
 Check(CameraDiscovery.Identify(description,sender.ToString(),"Test")?.Id == udn);
-Check(CameraDiscovery.Identify(description.Replace("80D","70D"),sender.ToString(),"Test") == null);
+Check(CameraDiscovery.Identify(description.Replace("80D","70D"),sender.ToString(),"Test")?.Model == "Canon EOS 70D");
+Check(CameraDiscovery.Identify(description.Replace("EOS 80D","PowerShot G7 X"),sender.ToString(),"Test") == null);
+Check(CameraDiscovery.Identify(description.Replace("<manufacturer>Canon","<manufacturer>Other"),sender.ToString(),"Test") == null);
 Check(CameraDiscovery.Identify(description.Replace(udn.ToString(),"invalid"),sender.ToString(),"Test") == null);
 Console.WriteLine("Passed SSDP responses, announcements, sender checks and Canon identification.");
 
@@ -70,6 +79,30 @@ try {
 } finally { profiles.Delete(true); }
 Console.WriteLine("Passed one-time settings copy from the former CardCheck folder.");
 
+var vault = Directory.CreateTempSubdirectory();
+try {
+    byte[] cameraBytes = [1,2,3,4];
+    string Put(string name, byte[] data) { var path = Path.Combine(vault.FullName, name); File.WriteAllBytes(path, data); return path; }
+    Result Row(string name, string status, string? local) => new(new Entry(name, 4, "0/0"), status,
+        local == null ? [] : [new Entry(name, new FileInfo(local).Length, name) { LocalPath = local }]);
+    var cameraHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(cameraBytes));
+    var downloadLog = new DownloadLog(Path.Combine(vault.FullName, "profile", "downloads.tsv"));
+    var exact = Put("A.CR2", cameraBytes);
+    downloadLog.Add(exact, 4, cameraHash);
+    var appended = Put("B.CR2", [..cameraBytes, 9, 9]);
+    downloadLog.Add(appended, 4, cameraHash);
+    var unlogged = Put("C.CR2", cameraBytes);
+    var edited = Put("D.CR2", [1,2,3,5]);
+    downloadLog.Add(edited, 4, cameraHash);
+    var safe = FormatCheck.Run([Row("A.CR2","Match",exact), Row("B.CR2","Canon metadata appended",appended),
+        Row("C.CR2","Match",unlogged)], downloadLog.Read());
+    Check(safe is { Safe: true, HashVerified: 2, SizeOnly: 1 });
+    var risky = FormatCheck.Run([Row("A.CR2","Match",exact), Row("D.CR2","Match",edited), Row("E.CR2","Missing",null)], downloadLog.Read());
+    Check(!risky.Safe && risky.NotSafe.Length == 2 && risky.Changed.Single().File.Name == "D.CR2");
+    Check(!FormatCheck.Run([], downloadLog.Read()).Safe);
+} finally { vault.Delete(true); }
+Console.WriteLine("Passed safe-to-format checks: re-hashing, appended metadata, size-only and changed copies.");
+
 using var server = new TcpListener(IPAddress.Loopback, 0);
 server.Start();
 var id = Guid.NewGuid();
@@ -85,8 +118,14 @@ foreach (var eos in new[] { false, true }) {
     var body = camera.ReadCameraInfo();
     await fake;
     Check(body.Battery == (eos ? 93 : 72) && body.Clock == "20261217T194000" && body.Cards.Count == 1);
+    Check(eos ? body.ZoneOffset == TimeSpan.FromHours(1) && body.ClockDrift < TimeSpan.Zero : body.ClockDrift == null);
 }
-Console.WriteLine("Passed standard and EOS battery and clock readings.");
+Console.WriteLine("Passed standard and EOS battery and clock readings, with time zone and drift.");
+fake = simulator.Simulate(setClock: true);
+var clockAfter = camera.SetClock();
+await fake;
+Check(clockAfter is DateTime setTo && Math.Abs((setTo - DateTime.UtcNow).TotalSeconds) < 5);
+Console.WriteLine("Passed setting the EOS clock with an outgoing data phase.");
 var root = Directory.CreateTempSubdirectory();
 try {
     var dated = root.CreateSubdirectory("02_12_2026");
@@ -162,6 +201,19 @@ try {
         Check(!Directory.EnumerateFiles(batchRoot, "*.part", SearchOption.AllDirectories).Any());
     }
     Console.WriteLine("Passed two-file batch and interrupted second download.");
+    var lowRoot = Path.Combine(root.FullName, "low");
+    BatteryCheck? seen = null;
+    fake = simulator.Simulate(payload, batch: true, battery: 10, declined: true);
+    Check(camera.Batch(lowRoot, items => items.Take(2), beforeCopy: c => { seen = c; return false; }) == 0);
+    await fake;
+    Check(seen is { Level: 10, Low: true, Files: 2 } && seen.Bytes == payload.Length + 42 && !Directory.Exists(lowRoot));
+    var hashes = new List<string>();
+    fake = simulator.Simulate(payload, batch: true, battery: 80);
+    Check(camera.Batch(Path.Combine(root.FullName, "charged"), items => items.Take(2),
+        onSaved: (_, _, hash) => hashes.Add(hash), beforeCopy: c => !c.Low) == 2);
+    await fake;
+    Check(hashes.Count == 2 && hashes[0] == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)));
+    Console.WriteLine("Passed low-battery stop before copying and hashes reported for the download log.");
     Console.WriteLine("Passed large transfer, interruption, hash mismatch, cleanup and overwrite tests.");
 } finally { root.Delete(true); }
 

@@ -26,3 +26,7 @@
 - [x] Discover an EOS 80D over SSDP and verify its device description. Test automatic address changes and the Settings override.
 
 - [x] Industrial Windows interface with rotating wireframe, single-session Download, Info and inline archive editing.
+- [x] Set the camera clock over Wi-Fi. Verified on the 80D: SetDevicePropValueEx (0x9110) on D17C took the clock from 1 h 0 min 31 s slow to within 2 s; turning off the camera's summer time keeps UTC and moves the displayed time.
+- [x] Ask before copying when the camera battery is below 25%.
+- [x] Safe-to-format check with SHA-256 re-verification of downloaded archive copies.
+- [ ] Try discovery and transfers on another EOS body.

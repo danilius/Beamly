@@ -55,14 +55,15 @@ public partial class MainWindow
             var results = await Search();
             if (running || lifetime.IsCancellationRequested || verifiedAt != default) return;
             if (!Actions.IsEnabled) {
-                Link.Text = "EOS 80D   /   Standby";
+                ShowLink("Standby");
                 Lamp.Fill = Brushes.LightSlateGray;
                 return;
             }
             if (Best(results) is { } camera) {
+                cameraName = ShortName(camera.Model);
                 SetAddress(camera.Address,camera.Id);
                 Lamp.Fill = Brushes.LightGreen;
-                Link.Text = "EOS 80D   /   Found";
+                ShowLink("Found");
             } else {
                 Link.Text = results.Length == 0 ? "Camera not found" : "Choose camera in Settings";
             }
@@ -86,10 +87,13 @@ public partial class MainWindow
             results = [];
         }
         token.ThrowIfCancellationRequested();
-        if (Best(results) is { } camera) SetAddress(camera.Address,camera.Id);
+        if (Best(results) is { } camera) {
+            cameraName = ShortName(camera.Model);
+            SetAddress(camera.Address,camera.Id);
+        }
         else if (results.Length > 0)
             throw new IOException("Select the camera in Settings, then save its address.");
-        Link.Text = "EOS 80D   /   Connecting";
+        ShowLink("Connecting");
     }
 
     async void DiscoverClick(object sender,RoutedEventArgs args)
@@ -110,8 +114,8 @@ public partial class MainWindow
             } else if (results.Length == 1) match = results[0];
             if (match != null) Host.Text = match.Address;
             DiscoveryState.Text = results.Length switch {
-                0 => "No 80D found. Wake the camera or enter its IP.",
-                1 => "EOS 80D found. Save to use this address.",
+                0 => "No EOS camera found. Wake the camera or enter its IP.",
+                1 => $"{ShortName(results[0].Model)} found. Save to use this address.",
                 _ => "Select an address and save."
             };
         } catch (Exception ex) {

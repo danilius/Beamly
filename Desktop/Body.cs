@@ -44,6 +44,13 @@ public partial class MainWindow
         if (clock?.Length >= 15 && DateTime.TryParseExact(clock[..15],"yyyyMMdd'T'HHmmss",
             CultureInfo.InvariantCulture,DateTimeStyles.None,out var time)) clock = time.ToString("dd MMM yyyy   HH:mm:ss");
         Readout(BodyReadings,"Camera clock",clock);
+        if (info.ClockDrift is TimeSpan drift) Readout(BodyReadings,"UTC clock accuracy",Drift(drift));
+        cameraZone = info.ZoneOffset;
+        var pcZone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now);
+        if (info.ZoneOffset is TimeSpan zone)
+            Readout(BodyReadings,"Camera time zone",Math.Abs((zone-pcZone).TotalMinutes) < 1 ? $"{Offset(zone)}, same as this PC"
+                : $"{Offset(zone)}, this PC {Offset(pcZone)}");
+        SetClock.IsEnabled = clockReadable = info.ClockDrift != null;
         Readout(BodyReadings,"Wi-Fi address",host);
         Readout(PowerReadings,"Battery",info.Battery is int level ? $"{level}%" : null,info.Battery);
         if (info.Cards.Count == 0) Readout(PowerReadings,"Storage",null);
@@ -56,7 +63,60 @@ public partial class MainWindow
                 Readout(PowerReadings,"Used",$"{used:0.#}%",used);
             }
         }
-        BodyState.Text = $"Wi-Fi snapshot   /   {DateTime.Now:HH:mm:ss}    •    {info.Operations.Length} operations    •    {info.Properties.Length} properties";
+        cameraName = ShortName(info.Model);
+        BodyState.Text = info.ZoneOffset is TimeSpan z && Math.Abs((z-pcZone).TotalMinutes) >= 1
+            ? "Camera time zone differs from this PC. Check Time zone and Daylight saving in the camera's Date/Time menu."
+            : $"Wi-Fi snapshot   /   {DateTime.Now:HH:mm:ss}    •    {info.Operations.Length} operations    •    {info.Properties.Length} properties";
+    }
+
+    // Rounded to whole seconds; the camera reports whole seconds and Wi-Fi adds a little latency.
+    static string Drift(TimeSpan drift)
+    {
+        var size = TimeSpan.FromSeconds(Math.Round(Math.Abs(drift.TotalSeconds)));
+        if (size.TotalSeconds < 3) return "Accurate (within 3 s)";
+        string amount = size.TotalHours >= 1 ? $"{(int)size.TotalHours} h {size.Minutes} min"
+            : size.TotalMinutes >= 1 ? $"{size.Minutes} min {size.Seconds} s" : $"{size.Seconds} s";
+        return amount + (drift > TimeSpan.Zero ? " fast" : " slow");
+    }
+
+    static string Offset(TimeSpan offset)
+    {
+        var minutes = (int)Math.Round(offset.TotalMinutes);
+        return $"UTC{(minutes < 0 ? "-" : "+")}{Math.Abs(minutes)/60:00}:{Math.Abs(minutes)%60:00}";
+    }
+
+    TimeSpan? cameraZone;
+
+    async void SetClockClick(object sender, RoutedEventArgs e)
+    {
+        if (running) return;
+        var pcZone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now);
+        // The camera shows UTC plus its own zone, so a zone mismatch changes the displayed time too.
+        string zoneNote = cameraZone is TimeSpan zone && Math.Abs((zone-pcZone).TotalMinutes) >= 1
+            ? $"\n\nThe camera's time zone is {Offset(zone)} but this PC's is {Offset(pcZone)}, so afterwards the camera will show " +
+              $"{DateTime.UtcNow + zone:HH:mm}. To avoid that, change Time zone or Daylight saving in the camera's Date/Time menu first."
+            : "";
+        var answer = MessageBox.Show(this,
+            $"Set the {cameraName} clock to this PC's time ({DateTime.Now:dd MMM yyyy HH:mm:ss})?\n\n" +
+            "Only the time is changed. The camera's time zone and daylight saving settings stay as they are." + zoneNote,
+            "Set camera clock", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (answer != MessageBoxResult.OK) return;
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        BeginOperation(cts,true);
+        ShowLink("Setting clock");
+        Lamp.Fill = Brushes.Orange;
+        BodyState.Text = "Setting the camera clock…";
+        string? failure = null;
+        try {
+            await ResolveAddress(token);
+            var after = await Task.Run(() => createCamera(host, Inventory.Identity(Settings)).SetClock(token));
+            if (after == null) failure = "Clock set, but the camera did not report the new time. Refresh to check.";
+        } catch (Exception ex) {
+            failure = token.IsCancellationRequested ? "Clock change cancelled." : ex.GetBaseException().Message;
+        } finally { EndOperation(); }
+        await LoadBody();
+        if (failure != null) BodyState.Text = failure;
     }
 
     async void RefreshBody(object sender, RoutedEventArgs e) => await LoadBody();
@@ -76,18 +136,19 @@ public partial class MainWindow
         var token = cts.Token;
         var previous = (Headline.Text,Status.Text,Amount.Text,Busy.Value);
         BeginOperation(cts,true);
-        Link.Text = "EOS 80D   /   Connecting";
+        ShowLink("Connecting");
         Lamp.Fill = Brushes.Orange;
         BodyState.Text = "Reading camera information…";
         BodyReadings.Children.Clear();
         PowerReadings.Children.Clear();
+        clockReadable = false;
         BodyModel.Text = host;
         try {
             await ResolveAddress(token);
             var info = await Task.Run(() => createCamera(host, Inventory.Identity(Settings)).ReadCameraInfo(token));
             token.ThrowIfCancellationRequested();
             ShowBody(info);
-            Link.Text = "EOS 80D   /   Session complete";
+            ShowLink("Session complete");
             Lamp.Fill = Brushes.LightGreen;
         } catch (Exception ex) {
             verifiedAt = default;
@@ -95,7 +156,7 @@ public partial class MainWindow
                 ex is OperationCanceledException ? "Connection timed out. Wake the camera and reconnect to Wi-Fi." :
                 ex.GetBaseException().Message;
             Lamp.Fill = Brushes.LightSlateGray;
-            Link.Text = "EOS 80D   /   Standby";
+            ShowLink("Standby");
         } finally {
             EndOperation();
             (Headline.Text,Status.Text,Amount.Text,Busy.Value) = previous;

@@ -32,9 +32,13 @@ sealed class CameraSimulator(TcpListener server, Guid id)
         return [..header, ..Encoding.Unicode.GetBytes(name + "\0")];
     }
 
+    // EOS GetEvent list: property-changed records (0xC189) and the terminating empty record.
+    static byte[] Events(params (uint prop, uint value)[] items) =>
+        [..items.SelectMany(i => (byte[])[16,0,0,0, 0x89,0xc1,0,0, ..BitConverter.GetBytes(i.prop), ..BitConverter.GetBytes(i.value)]), 8,0,0,0, 0,0,0,0];
+
     public Task Simulate(byte[]? payload = null, bool interrupt = false, bool batch = false, bool badHash = false,
         Action? pauseScan = null, Action? pauseTransfer = null, bool retry = false, byte[]? thumbnail = null,
-        bool cameraInfo = false, bool eosInfo = false) => Task.Run(() => {
+        bool cameraInfo = false, bool eosInfo = false, int? battery = null, bool declined = false, bool setClock = false) => Task.Run(() => {
         using var command = server.AcceptTcpClient();
         var r = new BinaryReader(command.GetStream());
         var w = new BinaryWriter(command.GetStream());
@@ -60,6 +64,26 @@ sealed class CameraSimulator(TcpListener server, Guid id)
         }
         Reply(0x1002);
         static byte[] Text(string value) => [(byte)(value.Length+1), ..Encoding.Unicode.GetBytes(value+"\0")];
+        if (setClock) {
+            Reply(0x1001, [100,0, 0,0,0,0, 0,0, 0, 0,0, 4,0,0,0, 16,145, 20,145, 21,145, 22,145,
+                0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, ..Text("Canon"),..Text("Canon EOS 80D"),..Text("3-1.1.0"),..Text("TEST")]);
+            Reply(0x9114);
+            Reply(0x9115);
+            Reply(0x9116,Events((0xd113,1797560087),(0xd17c,1797556487)));
+            // SetDevicePropValueEx with an outgoing data phase: size, property, value.
+            var request = Read(r, 6);
+            Check(BitConverter.ToUInt32(request) == 2 && BitConverter.ToUInt16(request, 4) == 0x9110 && BitConverter.ToUInt32(request, 6) == tx);
+            var start = Read(r, 9);
+            Check(BitConverter.ToUInt32(start) == tx && BitConverter.ToUInt64(start, 4) == 12);
+            var end = Read(r, 12);
+            Check(BitConverter.ToUInt32(end) == tx && end.Length == 16 && BitConverter.ToUInt32(end, 4) == 12 && BitConverter.ToUInt32(end, 8) == 0xd17c);
+            uint written = BitConverter.ToUInt32(end, 12);
+            Check(Math.Abs(DateTime.UnixEpoch.AddSeconds(written).Subtract(DateTime.UtcNow).TotalSeconds) < 5);
+            Packet(w, 7, [1,32,..BitConverter.GetBytes(tx++)]);
+            Reply(0x9116,Events((0xd17c,written),(0xd113,written+3600)));
+            Reply(0x1003);
+            return;
+        }
         if (eosInfo) {
             // Observed 80D behaviour: values refused, battery in its descriptor, clock in EOS events.
             Reply(0x1001, [100,0, 0,0,0,0, 0,0, 0, 0,0,
@@ -73,7 +97,8 @@ sealed class CameraSimulator(TcpListener server, Guid id)
             Reply(0x9114);
             Reply(0x9115);
             uint seconds = (uint)(new DateTime(2026,12,17,19,40,0) - DateTime.UnixEpoch).TotalSeconds;
-            Reply(0x9116,[16,0,0,0, 0x89,0xc1,0,0, 0x13,0xd1,0,0, ..BitConverter.GetBytes(seconds), 8,0,0,0, 0,0,0,0]);
+            // Local time one hour ahead of the camera's UTC clock, as on the test 80D.
+            Reply(0x9116,Events((0xd113,seconds),(0xd17c,seconds-3600)));
             Reply(0x1003);
             return;
         }
@@ -128,6 +153,10 @@ sealed class CameraSimulator(TcpListener server, Guid id)
             }
             Reply(0x1003);
             return;
+        }
+        if (battery is int level) {
+            Reply(0x1015, [(byte)level]);
+            if (declined) { Reply(0x1003); return; }
         }
         if (batch && !retry) Reply(0x1009, payload);
         if (interrupt || pauseTransfer != null) {

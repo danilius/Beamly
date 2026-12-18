@@ -36,7 +36,13 @@ try {
             return args.Skip(3).Select(name => lookup[name].Count() == 1 ? lookup[name].Single()
                 : throw new IOException($"Expected one camera file named {name}, found {lookup[name].Count()}."));
         }
-        int saved = new Camera(args[1], id).Batch(args[2], SelectFiles, Console.Error.WriteLine);
+        var log = new DownloadLog(Path.Combine(Inventory.Profile(), "downloads.tsv"));
+        int saved = new Camera(args[1], id).Batch(args[2], SelectFiles, Console.Error.WriteLine,
+            onSaved: (file, path, hash) => log.Add(path, file.Size!.Value, hash),
+            beforeCopy: check => {
+                if (check.Low) Console.Error.WriteLine($"Warning: camera battery is at {check.Level}%. Completed files are kept if it switches off.");
+                return true;
+            });
         Console.WriteLine($"Saved {saved} files.");
         return 0;
     }
