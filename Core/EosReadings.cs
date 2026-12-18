@@ -2,6 +2,28 @@ namespace CardCheck;
 
 public sealed partial class Camera
 {
+    // Canon EOS GetEvent records: length, type, then for 0xC189 the property code and its value.
+    static IEnumerable<(uint prop, byte[] value)> EosProperties(byte[] b)
+    {
+        for (int pos=0;pos+8<=b.Length;) {
+            uint len = U(b,pos), kind = U(b,pos+4);
+            if (len<8 || len>b.Length-pos) yield break;
+            if (kind==0xc189 && len>=12) yield return (U(b,pos+8),b[(pos+12)..(pos+(int)len)]);
+            pos+=(int)len;
+        }
+    }
+
+    // 0xD113 is the camera's local time as seconds since 1970, formatted like the PTP DateTime property.
+    internal static string? EosClock(byte[] events)
+    {
+        foreach (var (prop,value) in EosProperties(events)) {
+            if (prop != 0xd113 || value.Length < 4 || U(value) == 0) continue;
+            return DateTime.UnixEpoch.AddSeconds(U(value)).ToString("yyyyMMdd'T'HHmmss",
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return null;
+    }
+
     void InspectEos(Stream s, ushort[] ops, Action<string> log)
     {
         byte[] Read(ushort op,params uint[] args) {
@@ -13,26 +35,15 @@ public sealed partial class Camera
             log($"{key} ({data.Length}) {Convert.ToHexString(data.AsSpan(0,Math.Min(max,data.Length)))}");
         Dump("Battery descriptor",Read(0x1014,0x5001));
         Dump("EOS capabilities",Read(0x9108),48);
-        void Poll() {
-            var b = Read(0x9116);
-            var codes = new HashSet<uint>();
-            for (int pos=0;pos+8<=b.Length;) {
-                uint len = U(b,pos), kind = U(b,pos+4);
-                if (len<8 || len>b.Length-pos) break;
-                if (kind==0xc189 && len>=12) {
-                    var prop=U(b,pos+8);
-                    codes.Add(prop);
-                    if (prop is 0xd111 or 0xd113 or 0xd17c or 0xd1d8 or 0xd1a6 or 0xd21c)
-                        Dump($"EOS {prop:X4}",b[(pos+12)..(pos+(int)len)],prop is 0xd1a6 or 0xd21c ? 8 : 48);
-                }
-                pos+=(int)len;
-            }
-            log($"Event bytes {b.Length}, properties: {string.Join(" ",codes.Select(x=>x.ToString("X4")))}");
+        // Remote and event modes are enabled by ReadCameraInfo; without them GetEvent returns nothing.
+        // RequestDevicePropValue (0x9127) stalled the 80D's connection, so it is not used here.
+        var b = Read(0x9116);
+        var codes = new HashSet<uint>();
+        foreach (var (prop,value) in EosProperties(b)) {
+            codes.Add(prop);
+            if (prop is 0xd111 or 0xd113 or 0xd17c or 0xd1d8 or 0xd1a6 or 0xd21c)
+                Dump($"EOS {prop:X4}",value,prop is 0xd1a6 or 0xd21c ? 8 : 48);
         }
-        Poll();
-        foreach (uint prop in new uint[]{0xd113,0xd111,0xd17c,0xd1d8,0xd1a6})
-            Read(0x9127,prop);
-        Thread.Sleep(200);
-        Poll();
+        log($"Event bytes {b.Length}, properties: {string.Join(" ",codes.Select(x=>x.ToString("X4")))}");
     }
 }

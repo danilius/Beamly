@@ -57,19 +57,36 @@ public sealed partial class Camera
                 }
             } catch (ResponseError) { /* Card unavailable. Body information is still useful. */ }
 
-            byte[] Property(ushort code)
+            byte[] Try(ushort op, params uint[] args)
             {
-                if (!properties.Contains(code)) return [];
-                try { return Request(s,0x1015,code); }
+                try { return Request(s,op,args); }
                 catch (ResponseError) { return []; }
             }
+            byte[] Property(ushort code) => properties.Contains(code) ? Try(0x1015,code) : [];
             var level = Property(0x5001);
+            // The 80D refuses GetDevicePropValue but its UINT8 battery descriptor carries the current value.
+            if (level.Length == 0 && properties.Contains((ushort)0x5001) && Try(0x1014,0x5001) is [_,_,2,0,_,_,var current,..])
+                level = [current];
             int? battery = level is [<= 100] ? level[0] : null;
             var time = Property(0x5011);
             string? clock = null;
             if (time.Length > 0) {
                 using var value = new BinaryReader(new MemoryStream(time));
                 clock = PtpText(value);
+            }
+            // EOS bodies report their clock only through the event list, after remote and event modes are enabled.
+            bool Enable(ushort op)
+            {
+                if (!operations.Contains(op)) return false;
+                try { Request(s,op,1); return true; }
+                catch (ResponseError) { return false; }
+            }
+            if (clock == null && operations.Contains((ushort)0x9116) && Enable(0x9114) && Enable(0x9115)) {
+                for (int attempt = 0; attempt < 3 && clock == null; attempt++) {
+                    token.ThrowIfCancellationRequested();
+                    if (attempt > 0) Thread.Sleep(300);
+                    clock = EosClock(Try(0x9116));
+                }
             }
             if (log != null) InspectEos(s,operations,log);
             info = new(maker,model,version,serial,operations,properties,cards,battery,clock);
