@@ -17,6 +17,12 @@ static class Store
     public static void SaveCamera(Context c, string host, Guid? id) =>
         Prefs(c).Edit()!.PutString("host", host)!.PutString("camera", id?.ToString() ?? "")!.Apply();
 
+    public static string CameraSsid(Context c) => Prefs(c).GetString("ssid", "") ?? "";
+    // The camera's own Wi-Fi password, as shown on its screen; kept in this app's private settings.
+    public static string CameraPassword(Context c) => Prefs(c).GetString("ssidPassword", "") ?? "";
+    public static void SaveCameraWifi(Context c, string ssid, string password) =>
+        Prefs(c).Edit()!.PutString("ssid", ssid)!.PutString("ssidPassword", password)!.Apply();
+
     public static void SaveDestination(Context c, bool gallery, string? tree = null)
     {
         var edit = Prefs(c).Edit()!.PutString("destination", gallery ? "gallery" : "tree")!;
@@ -44,7 +50,8 @@ sealed class WifiRoute : IDisposable
     {
         manager = (ConnectivityManager)c.GetSystemService(Context.ConnectivityService)!;
 #pragma warning disable CA1422
-        var wifi = manager.GetAllNetworks().FirstOrDefault(n =>
+        // The camera's own Wi-Fi comes first when Beamly holds it; the phone may also be on home Wi-Fi.
+        var wifi = CameraWifi.Network ?? manager.GetAllNetworks().FirstOrDefault(n =>
             manager.GetNetworkCapabilities(n)?.HasTransport(TransportType.Wifi) == true);
 #pragma warning restore CA1422
         bound = wifi != null && manager.BindProcessToNetwork(wifi);
@@ -116,6 +123,7 @@ static class Work
         Notify();
         try {
             await Task.Run(() => {
+                CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
                 using var route = new WifiRoute(c);
                 body(token);
             });

@@ -58,6 +58,7 @@ public class MainActivity : Activity
     {
         base.OnCreate(state);
         CameraDiscovery.Log = message => Android.Util.Log.Debug("Beamly", message);
+        CameraWifi.Changed += CameraWifiChanged;
         Window!.SetStatusBarColor(Look.Bar);
         Window.SetNavigationBarColor(Look.Page);
         var root = Look.Column(this);
@@ -72,6 +73,12 @@ public class MainActivity : Activity
         Show(Screen.Main);
         AskPermissions();
         _ = Discover();
+    }
+
+    protected override void OnDestroy()
+    {
+        CameraWifi.Changed -= CameraWifiChanged;
+        base.OnDestroy();
     }
 
     protected override void OnResume()
@@ -699,8 +706,66 @@ public class MainActivity : Activity
 
     // ---------- Settings ----------
 
+    /// <summary>Camera's own Wi-Fi: Beamly asks Android to join and hold it, so Android does not drop it for lacking internet.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("android29.0")]
+    LinearLayout DirectPanel()
+    {
+        var panel = Look.Column(this).Pad(14, 14, 14, 14);
+        panel.Background = new PanelDrawable(this);
+        panel.AddView(Look.Caption(this, "Camera Wi-Fi (direct)"));
+        EditText Field(string value, string hint, bool secret)
+        {
+            var field = new EditText(this) { Text = value, Hint = hint };
+            field.InputType = secret ? Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationPassword
+                                     : Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextFlagNoSuggestions;
+            field.SetTextColor(Look.Bright);
+            field.SetHintTextColor(Look.Dim);
+            field.SetSingleLine();
+            panel.AddView(field);
+            return field;
+        }
+        var ssid = Field(Store.CameraSsid(this), "Network name, e.g. EOS80D-123_Canon0A", false);
+        var password = Field(Store.CameraPassword(this), "Password shown on the camera", true);
+        var state = Look.Text(this, "", 12, Look.Muted);
+        panel.AddView(state.Margins(0, 4, 0, 8));
+        var join = Look.Secondary(this, "", 14);
+        join.SetTextColor(Color.ParseColor("#FFAC44"));
+        panel.AddView(join, new LinearLayout.LayoutParams(-1, this.Dp(44)));
+        join.Click += (_, _) => {
+            if (CameraWifi.Requested) { CameraWifi.Disconnect(this); return; }
+            var name = ssid.Text?.Trim() ?? "";
+            if (name.Length == 0) { state.Text = "Enter the network name the camera shows."; return; }
+            Store.SaveCameraWifi(this, name, password.Text ?? "");
+            CameraWifi.Connect(this, name, password.Text ?? "");
+        };
+        void Show()
+        {
+            join.Text = CameraWifi.Requested ? "Leave camera Wi-Fi" : "Join camera Wi-Fi";
+            state.Text = CameraWifi.State.Length > 0 ? CameraWifi.State
+                : "For Easy connection: Beamly joins the camera's network and keeps it while you copy. " +
+                  "The 80D shows this password only when you edit the connection's settings on the camera.";
+        }
+        Show();
+        directShow = Show;
+        return panel;
+    }
+
+    Button? discoverButton;
+    Action? directShow;
+    Android.Net.Network? lastCameraNetwork;
+
+    // One app-wide listener: refresh the screen, and look for the camera as soon as its network comes up.
+    void CameraWifiChanged() => RunOnUiThread(() => {
+        Refresh();
+        var network = CameraWifi.Network;
+        if (network != null && !network.Equals(lastCameraNetwork) && screen == Screen.Settings) discoverButton?.PerformClick();
+        lastCameraNetwork = network;
+    });
+
     View SettingsScreen()
     {
+        directShow = null;
+        discoverButton = null;
         var scroll = new ScrollView(this);
         var page = Look.Column(this).Pad(14, 14, 14, 14);
         scroll.AddView(page);
@@ -719,6 +784,7 @@ public class MainActivity : Activity
         card.AddView(found);
         var buttons = Look.Row(this);
         var discover = Look.Secondary(this, "Discover", 14);
+        discoverButton = discover;
         discover.SetTextColor(Color.ParseColor("#FFAC44"));
         buttons.AddView(discover, Look.Weight(1, this.Dp(44)));
         var save = Look.Primary(this, "Save");
@@ -759,6 +825,8 @@ public class MainActivity : Activity
             Show(Screen.Main);
         };
 
+        if (CameraWifi.Supported) page.AddView(DirectPanel().Margins(0, 12, 0, 0));
+
         var place = Look.Column(this).Pad(14, 14, 14, 14);
         place.Background = new PanelDrawable(this);
         page.AddView(place.Margins(0, 12, 0, 0));
@@ -770,7 +838,7 @@ public class MainActivity : Activity
         place.AddView(choose, new LinearLayout.LayoutParams(-1, this.Dp(44)));
         place.AddView(Look.Text(this, "The gallery keeps photos in Pictures/Beamly. A chosen folder can be phone storage, an SD card, " +
             "a USB drive or a cloud app that offers a folder. RAW files are stored either way, but some gallery apps do not show them.", 12, Look.Muted).Margins(0, 8, 0, 0));
-        refresh = () => current.Text = Store.Archive(this)?.Label ?? "Not chosen";
+        refresh = () => { current.Text = Store.Archive(this)?.Label ?? "Not chosen"; directShow?.Invoke(); };
         return scroll;
     }
 
