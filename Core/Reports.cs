@@ -1,4 +1,4 @@
-namespace CardCheck;
+namespace Beamly;
 
 public static class Reports
 {
@@ -9,7 +9,7 @@ public static class Reports
             return !string.IsNullOrWhiteSpace(x);
         }).ToArray();
         if (lines.Length < 2 || !lines[0].Contains("Camera bytes") || !lines[0].Contains("Captured"))
-            throw new InvalidDataException("Expected a CardCheck report with capture dates and camera sizes.");
+            throw new InvalidDataException("Expected a Beamly report with capture dates and camera sizes.");
         var entries = new List<Entry>();
         foreach (var line in lines[1..^1]) {
             token.ThrowIfCancellationRequested();

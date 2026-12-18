@@ -3,7 +3,7 @@ using System.Net;
 using System.Windows;
 using System.Windows.Media;
 
-namespace CardCheck;
+namespace Beamly;
 
 public partial class MainWindow
 {

@@ -4,7 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 
-namespace CardCheck;
+namespace Beamly;
 
 // Orthographic projection of a solid DSLR with the section lines drawn on its surfaces.
 public sealed class CameraView : FrameworkElement

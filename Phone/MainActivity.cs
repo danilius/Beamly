@@ -6,14 +6,14 @@ using Android.OS;
 using Android.Provider;
 using Android.Views;
 using Android.Widget;
-using CardCheck;
+using Beamly;
 using Uri = Android.Net.Uri;
 
 [assembly: UsesPermission(Android.Manifest.Permission.Internet)]
 [assembly: UsesPermission(Android.Manifest.Permission.AccessNetworkState)]
 [assembly: UsesPermission(Android.Manifest.Permission.ChangeNetworkState)]
 
-[Activity(Label = "CardCheck", MainLauncher = true, Theme = "@android:style/Theme.Material.Light.NoActionBar",
+[Activity(Label = "Beamly", MainLauncher = true, Theme = "@android:style/Theme.Material.Light.NoActionBar",
     ConfigurationChanges = Android.Content.PM.ConfigChanges.Orientation | Android.Content.PM.ConfigChanges.ScreenSize)]
 public class MainActivity : Activity
 {
@@ -30,7 +30,7 @@ public class MainActivity : Activity
         var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
         int pad = (int)(20 * Resources!.DisplayMetrics!.Density);
         panel.SetPadding(pad, pad, pad, pad);
-        panel.AddView(new TextView(this) { Text = "CardCheck", TextSize = 28 });
+        panel.AddView(new TextView(this) { Text = "Beamly", TextSize = 28 });
         panel.AddView(new TextView(this) { Text = "Canon EOS 80D  /  Wi-Fi inventory", TextSize = 16 });
         address = new(this) { Hint = "Camera IP address", Text = GetPreferences(FileCreationMode.Private)!.GetString("host", "") };
         address.SetSingleLine();

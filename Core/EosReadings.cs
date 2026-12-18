@@ -1,4 +1,4 @@
-namespace CardCheck;
+namespace Beamly;
 
 public sealed partial class Camera
 {

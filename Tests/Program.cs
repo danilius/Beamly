@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using CardCheck;
+using Beamly;
 
 static void Check(bool ok)
 {
@@ -16,7 +16,7 @@ if (args.Length > 0 && args[0] == "--discover") {
 }
 
 if (args is ["--camera-info", var address]) {
-    var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CardCheck");
+    var profile = Inventory.Profile();
     CameraInfo info;
     try {
         info = new Camera(address, Inventory.Identity(profile)).ReadCameraInfo(log: Console.WriteLine);
@@ -32,7 +32,7 @@ if (args is ["--camera-info", var address]) {
 }
 
 if (args is ["--probe-thumbnail", var ip, var name]) {
-    var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CardCheck");
+    var profile = Inventory.Profile();
     var live = new Camera(ip, Inventory.Identity(profile));
 
     live.Thumbnails(null,0,1,(_,bytes) => {
@@ -55,6 +55,20 @@ Check(CameraDiscovery.Identify(description,sender.ToString(),"Test")?.Id == udn)
 Check(CameraDiscovery.Identify(description.Replace("80D","70D"),sender.ToString(),"Test") == null);
 Check(CameraDiscovery.Identify(description.Replace(udn.ToString(),"invalid"),sender.ToString(),"Test") == null);
 Console.WriteLine("Passed SSDP responses, announcements, sender checks and Canon identification.");
+
+var profiles = Directory.CreateTempSubdirectory();
+try {
+    var former = profiles.CreateSubdirectory("CardCheck").FullName;
+    var client = Guid.NewGuid();
+    File.WriteAllText(Path.Combine(former, "camera-client.txt"), client.ToString());
+    var profile = Inventory.Profile(profiles.FullName);
+    Check(profile == Path.Combine(profiles.FullName, "Beamly") && Inventory.Identity(profile) == client);
+    Check(File.Exists(Path.Combine(former, "camera-client.txt")));
+    File.WriteAllText(Path.Combine(former, "camera-client.txt"), Guid.NewGuid().ToString());
+    Check(Inventory.Identity(Inventory.Profile(profiles.FullName)) == client);
+    Check(profiles.GetDirectories().Length == 2);
+} finally { profiles.Delete(true); }
+Console.WriteLine("Passed one-time settings copy from the former CardCheck folder.");
 
 using var server = new TcpListener(IPAddress.Loopback, 0);
 server.Start();

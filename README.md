@@ -1,16 +1,16 @@
-# CardCheck
+# Beamly
 
 [Job list](TODO.md)
 
-CardCheck reads the Canon EOS 80D over Wi-Fi without EOS Utility. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app currently lists and compares files.
+Beamly reads the Canon EOS 80D over Wi-Fi without EOS Utility. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app currently lists and compares files.
 
 ## Windows desktop
 
-CardCheck looks for a Canon EOS 80D on startup and when a camera operation needs a fresh address. It checks the saved IP, sends SSDP discovery requests and listens for local announcements. The app verifies the model in the camera's UPnP description and remembers its unique ID for future IP changes. **Found** means the camera was discovered. The app opens a photo transfer session only when needed.
+Beamly looks for a Canon EOS 80D on startup and when a camera operation needs a fresh address. It checks the saved IP, sends SSDP discovery requests and listens for local announcements. The app verifies the model in the camera's UPnP description and remembers its unique ID for future IP changes. **Found** means the camera was discovered. The app opens a photo transfer session only when needed.
 
 To search manually, wake the camera in **Connect to smartphone** mode and choose **Settings → Discover**. If multiple cameras appear, select the address and press **Save**. You can also enter the address manually. The search uses local IPv4 Ethernet and Wi-Fi interfaces. It does not sweep the subnet. The app checks again on demand rather than continuously polling the camera.
 
-Build with `dotnet publish Desktop -c Release` and open `Desktop\bin\Release\net10.0-windows\publish\CardCheck.exe`. Requires the .NET 10 Desktop runtime. Wake the camera and reconnect its saved smartphone profile if it has timed out.
+Build with `dotnet publish Desktop -c Release` and open `Desktop\bin\Release\net10.0-windows\publish\Beamly.exe`. Requires the .NET 10 Desktop runtime. Wake the camera and reconnect its saved smartphone profile if it has timed out.
 
 - **Download** scans and immediately copies missing files in one session. You can skip Info. Each batch uses dated dd_MM_yyyy subfolders (Undated when unavailable). Existing files are preserved, including suspected partial copies. After a failure, retry Download to find the files still missing.
 - **Info** refreshes the inventory and opens Files without copying. **Details** shows the latest comparison and scans automatically if needed.
@@ -41,15 +41,15 @@ From the project root, substitute your camera IP and an unused output path.
 dotnet run --project Cli -- download 192.168.1.68 IMG_1100.CR2 downloads\test.CR2 ref\IMG_1100.CR2
 ```
 
-The final argument is optional. Supply an original SD card copy to require an exact SHA-256 match. Without it, CardCheck checks the transfer length and camera response and prints the saved file's hash. An edited archive file can have a different hash.
+The final argument is optional. Supply an original SD card copy to require an exact SHA-256 match. Without it, Beamly checks the transfer length and camera response and prints the saved file's hash. An edited archive file can have a different hash.
 
-Each invocation opens a new session and scans for a unique filename. If the camera disconnects between commands, reconnect using its saved smartphone profile. Transfers stream to a temporary file beside the destination. On a handled failure CardCheck removes the temporary file. It never overwrites a destination. Retry from the beginning after an interruption.
+Each invocation opens a new session and scans for a unique filename. If the camera disconnects between commands, reconnect using its saved smartphone profile. Transfers stream to a temporary file beside the destination. On a handled failure Beamly removes the temporary file. It never overwrites a destination. Retry from the beginning after an interruption.
 
 ## First scan
 
 1. On the 80D enable Wi-Fi/NFC, choose Wi-Fi function, Connect to smartphone, then register a new connection. For home Wi-Fi select the network option, choose your router and join the same LAN as the PC or phone. For a direct connection use Easy connection and join the displayed hotspot. Stay connected even if Android reports no internet.
 2. Leave the camera waiting for a connection. Close any other camera clients. Find the camera IP in the router client list. On the direct hotspot try the gateway IP shown in the phone's Wi-Fi details.
-3. Open Cli.exe on Windows (.NET 10 runtime, keep its publish folder intact), or install the debug-signed APK on a 64-bit Android 8+ device. Enter the IP. Leave the archive blank for a first inventory. Approve CardCheck on the camera if prompted and allow access to all images. Each installation stores a separate client ID.
+3. Open Cli.exe on Windows (.NET 10 runtime, keep its publish folder intact), or install the debug-signed APK on a 64-bit Android 8+ device. Enter the IP. Leave the archive blank for a first inventory. Approve Beamly on the camera if prompted and allow access to all images. Each installation stores a separate client ID.
 4. Check a known CR2 and JPEG against the card. Then run again with the parent archive folder selected. Android uses the system folder picker for phone storage or an installed document provider. It cannot automatically see a PC drive.
 5. If pairing fails, note the exact message and camera screen. Check both devices are on the same network without wireless client isolation. The prototype uses PTP/IP TCP port 15740 and standard storage, handle and object info operations. Canon-specific negotiation may still be needed.
 
