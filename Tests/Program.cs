@@ -31,6 +31,13 @@ if (args is ["--camera-info", var address]) {
     return;
 }
 
+// Writes this PC's time to the camera: the same call as the desktop Set camera clock button.
+if (args is ["--set-clock", var clockHost]) {
+    var after = new Camera(clockHost, Inventory.Identity(Inventory.Profile())).SetClock();
+    Console.WriteLine(after is DateTime utc ? $"Camera UTC now {utc:yyyy-MM-dd HH:mm:ss}, PC UTC {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}" : "Clock set; new time not reported.");
+    return;
+}
+
 if (args is ["--probe-thumbnail", var ip, var name]) {
     var profile = Inventory.Profile();
     var live = new Camera(ip, Inventory.Identity(profile));
