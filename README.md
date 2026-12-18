@@ -4,6 +4,15 @@
 
 Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed and tested on the EOS 80D; other EOS bodies with Canon's smartphone Wi-Fi connection are recognised but untested. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app (tested on a Pixel 10 with Android 17) scans the camera, downloads to the phone gallery or a chosen folder, browses thumbnails, checks whether the card is safe to format and reads or sets the camera clock, over home Wi-Fi, the phone's hotspot or the camera's own Easy connection network.
 
+## Download
+
+| App | Release | |
+|---|---|---|
+| **Android** (8 or later, 64-bit) | [Beamly for Android 1.0.0](https://github.com/danilius/Beamly/releases/tag/android-v1.0.0) | Download the APK on your phone and open it. |
+| **Windows** | Coming soon | Build from source for now (see below). |
+
+New to Beamly? The [wiki](https://github.com/danilius/Beamly/wiki) explains how to connect the camera and use each app.
+
 ## Windows desktop
 
 Beamly looks for a Canon EOS camera on startup and when a camera operation needs a fresh address. It checks the saved IP, sends SSDP discovery requests and listens for local announcements. The app verifies the model in the camera's UPnP description and remembers its unique ID for future IP changes. **Found** means the camera was discovered. The app opens a photo transfer session only when needed.
