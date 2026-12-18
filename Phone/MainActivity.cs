@@ -192,7 +192,11 @@ public class MainActivity : Activity
         link.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         state.AddView(link.Margins(5, 0, 8, 0, wrap: true));
         row.AddView(state, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = this.Dp(8) });
-        var gear = Look.Text(this, "⚙", 20, Look.Fore);
+        var gear = Look.Text(this, "⚙", 40, Look.Fore);
+        gear.SetIncludeFontPadding(false);
+        gear.Gravity = GravityFlags.Center;
+        gear.SetMinWidth(this.Dp(52));
+        gear.SetMinHeight(this.Dp(52));
         gear.Click += (_, _) => Show(screen == Screen.Settings ? Screen.Main : Screen.Settings);
         row.AddView(gear);
         return row;
