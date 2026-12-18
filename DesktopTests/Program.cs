@@ -1,4 +1,4 @@
-using CardCheck;
+using Beamly;
 using System.Net;
 using System.Net.Sockets;
 using System.Windows.Threading;

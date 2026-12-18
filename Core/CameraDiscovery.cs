@@ -6,7 +6,7 @@ using System.Xml;
 using System.Xml.Linq;
 using System.Collections.Concurrent;
 
-namespace CardCheck;
+namespace Beamly;
 
 public record FoundCamera(string Address, Guid Id, string Model, string Method);
 

@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-namespace CardCheck;
+namespace Beamly;
 
 public partial class MainWindow : Window
 {
@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     const string ReviewFilter = "Needs review";
     bool copying;
 
-    public MainWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CardCheck"),
+    public MainWindow() : this(Inventory.Profile(),
         (address, id) => new Camera(address, id), CameraDiscovery.FindAsync) { }
 
     public MainWindow(string settings, Func<string, Guid, Camera> factory,
@@ -185,7 +185,7 @@ public partial class MainWindow : Window
                 Lamp.Fill = Brushes.LightGreen;
                 Link.Text = "EOS 80D   /   Found";
             }
-        } catch (Exception ex) { MessageBox.Show(this, ex.Message, "CardCheck"); }
+        } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Beamly"); }
     }
 
     void FilterChanged(object sender, SelectionChangedEventArgs e)

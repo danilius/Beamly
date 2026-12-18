@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Security.Cryptography;
 
-namespace CardCheck;
+namespace Beamly;
 
 public record Entry(string Name, long? Size, string Path, DateOnly? Captured = null)
 {
@@ -80,6 +80,28 @@ public static class Inventory
             && BinaryPrimitives.ReadUInt32BigEndian(header[26..]) == payload
             && BinaryPrimitives.ReadUInt32BigEndian(footer[20..]) == payload
             && BinaryPrimitives.ReadUInt16BigEndian(footer[62..]) == 0xffd9;
+    }
+
+    // Settings folder. The first Beamly run copies the folder left by CardCheck, the app's former name,
+    // so the saved camera, archive path and camera-approved client ID carry over.
+    public static string Profile(string? root = null)
+    {
+        root ??= Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var path = Path.Combine(root, "Beamly");
+        var old = Path.Combine(root, "CardCheck");
+        if (Directory.Exists(path) || !Directory.Exists(old)) return path;
+        // Build the copy beside the target and move it into place, so a half-finished copy is never used.
+        var temp = Directory.CreateDirectory(Path.Combine(root, $"Beamly.{Guid.NewGuid():N}.part")).FullName;
+        try {
+            foreach (var file in Directory.EnumerateFiles(old))
+                File.Copy(file, Path.Combine(temp, Path.GetFileName(file)));
+            Directory.Move(temp, path);
+        } catch (IOException) when (Directory.Exists(path)) {
+            // Another instance finished first.
+        } finally {
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+        }
+        return path;
     }
 
     public static Guid Identity(string directory)
@@ -382,14 +404,14 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
     {
         token.ThrowIfCancellationRequested();
         transaction = 0;
-        progress?.Invoke("Connecting. Approve CardCheck on the camera if prompted.");
+        progress?.Invoke("Connecting. Approve Beamly on the camera if prompted.");
         // Closing both sockets interrupts pending synchronous reads, including pairing.
         using var client = Connect(token, retry:true);
         using var stopCommand = token.Register(client.Dispose);
         var s = client.GetStream();
         Send(s, 1, w => {
             w.Write(id.ToByteArray());
-            w.Write(Encoding.Unicode.GetBytes("CardCheck\0"));
+            w.Write(Encoding.Unicode.GetBytes("Beamly\0"));
             w.Write(0x10000);
         });
         var (kind, ack) = Receive(s);

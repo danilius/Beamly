@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace CardCheck;
+namespace Beamly;
 
 public record CameraStorage(string Description, ulong? Capacity, ulong? Free);
 public record CameraInfo(string Manufacturer, string Model, string Version, string Serial,

@@ -1,4 +1,4 @@
-using CardCheck;
+using Beamly;
 
 bool interactive = args.Length == 0;
 try {
@@ -23,7 +23,7 @@ try {
         return 2;
     }
     if (args.Length == 2 && !Directory.Exists(args[1])) throw new IOException("Archive folder unavailable.");
-    var id = recheck ? Guid.Empty : Inventory.Identity(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CardCheck"));
+    var id = recheck ? Guid.Empty : Inventory.Identity(Inventory.Profile());
     if (batch || missing) {
         IEnumerable<Entry> SelectFiles(List<Entry> entries)
         {
@@ -62,7 +62,7 @@ try {
     Console.WriteLine(Inventory.Summary(rows));
     return 0;
 } catch (Exception e) {
-    Console.Error.WriteLine($"CardCheck failed. {e.Message}");
+    Console.Error.WriteLine($"Beamly failed. {e.Message}");
     return 1;
 } finally {
     if (interactive) {
