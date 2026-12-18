@@ -1,5 +1,5 @@
 <Window x:Class="Beamly.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Beamly"
- Title="Beamly   /   Canon EOS 80D" Width="950" MinWidth="870" SizeToContent="Height" WindowStyle="None" ResizeMode="CanMinimize" Background="#0D1014" FontFamily="Segoe UI" FontSize="14" Foreground="#F2F5F7" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" PreviewKeyDown="Keys">
+ Title="Beamly" Width="950" MinWidth="870" SizeToContent="Height" WindowStyle="None" ResizeMode="CanMinimize" Background="#0D1014" FontFamily="Segoe UI" FontSize="14" Foreground="#F2F5F7" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" PreviewKeyDown="Keys">
  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
  <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Armour.xaml"/></ResourceDictionary.MergedDictionaries>
   <Style TargetType="RadioButton" x:Key="Tab">
@@ -94,7 +94,7 @@
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center" Margin="0,0,9,0">
     <Ellipse Name="Lamp" Fill="#94A2AF" Width="8" Height="8"/>
     <Button Name="BodyShortcut" Click="OpenBody" Style="{StaticResource DetailsToggle}" ToolTip="Read camera information" Margin="0,0,8,0">
-     <TextBlock Name="Link" Text="EOS 80D   /   Standby" VerticalAlignment="Center" Foreground="#D3DBE4"/>
+     <TextBlock Name="Link" Text="EOS camera   /   Standby" VerticalAlignment="Center" Foreground="#D3DBE4"/>
     </Button>
     <Rectangle Width="1" Fill="#46505A" Margin="0,4,10,4"/>
     <Button Style="{StaticResource Bare}" Name="SettingsButton" ToolTip="Camera settings" FontFamily="Segoe MDL2 Assets" FontSize="17" Content="&#xE713;" Click="SettingsClick"/>
@@ -180,7 +180,7 @@
       <local:CameraView x:Name="Model" Margin="0,10,0,20"/>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,9">
        <Rectangle Width="18" Height="2" Fill="#ED8629" Margin="0,0,9,0"/>
-       <TextBlock Text="EOS 80D" Foreground="#B8C2CC" FontFamily="Bahnschrift" FontSize="13"/>
+       <TextBlock Name="ModelLabel" Text="EOS camera" Foreground="#B8C2CC" FontFamily="Bahnschrift" FontSize="13"/>
       </StackPanel>
      </Grid>
     </Grid>
@@ -214,6 +214,7 @@
     <StackPanel>
      <DockPanel Margin="0,0,0,10">
       <Button Name="RefreshCamera" DockPanel.Dock="Right" Margin="0" Content="Refresh camera" Click="RefreshBody"/>
+      <Button Name="SetClock" DockPanel.Dock="Right" Margin="0,0,8,0" Content="Set camera clock" Click="SetClockClick" IsEnabled="False" ToolTip="Read the camera first. Sets the camera time from this PC after you confirm."/>
       <TextBlock Name="BodyState" Text="Read camera information over Wi-Fi" VerticalAlignment="Center" Foreground="#CBD4DB"/>
      </DockPanel>
      <Grid>
@@ -221,7 +222,7 @@
       <Border Background="#1C2229" CornerRadius="4" BorderBrush="#4B5660" BorderThickness="1" Margin="0,0,6,0" Padding="16,12">
        <StackPanel>
         <TextBlock Text="CAMERA BODY" FontFamily="Bahnschrift" Foreground="#FF9F39"/>
-        <TextBlock Name="BodyModel" FontFamily="Bahnschrift" FontSize="23" Margin="0,8,0,12" Text="EOS 80D"/>
+        <TextBlock Name="BodyModel" FontFamily="Bahnschrift" FontSize="23" Margin="0,8,0,12" Text="EOS camera"/>
         <StackPanel Name="BodyReadings"/>
        </StackPanel>
       </Border>
@@ -251,6 +252,7 @@
    <DockPanel Name="FilePanel">
    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
     <Button Name="SaveRows" DockPanel.Dock="Right" Content="Save selected to&#x2026;" Click="Selected" Margin="8,0,0,0"/>
+    <Button Name="SafeCheck" DockPanel.Dock="Right" Content="Safe to format?" Click="CheckFormat" Margin="8,0,0,0" ToolTip="Check that every file on the card is in the archive, re-verifying files Beamly downloaded by SHA-256"/>
     <Button Name="ReviewButton" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="#FFB052" Click="Review"/>
     <ComboBox Name="Filter" Foreground="#14181C" Width="220" HorizontalAlignment="Left" Padding="8,5" SelectionChanged="FilterChanged"/>
    </DockPanel>

@@ -116,6 +116,13 @@ public static class Inventory
         string.Join("  ", rows.GroupBy(r => r.Status).Select(g => $"{g.Key} {g.Count()}"));
 }
 
+/// <summary>Camera battery level (null if unknown) and the size of the copy about to start.</summary>
+public record BatteryCheck(int? Level, int Files, long Bytes)
+{
+    public const int Threshold = 25;
+    public bool Low => Level < Threshold;
+}
+
 public record TransferProgress(string Name, int Index, int Count, long Bytes, long Total);
 
 public sealed partial class Camera(string host, Guid id, int port = 15740)
@@ -180,15 +187,24 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
         public ushort Code => response;
     }
 
-    byte[] Request(Stream s, ushort code, params uint[] args)
+    byte[] Request(Stream s, ushort code, params uint[] args) => Exchange(s, code, null, args);
+
+    // Operation with an outgoing data phase, such as setting a property value.
+    byte[] RequestOut(Stream s, ushort code, byte[] output, params uint[] args) => Exchange(s, code, output, args);
+
+    byte[] Exchange(Stream s, ushort code, byte[]? output, uint[] args)
     {
         uint tx = transaction++;
         Send(s, 6, w => {
-            w.Write(1u); // No outgoing data phase
+            w.Write(output == null ? 1u : 2u); // Data phase: none or outgoing
             w.Write(code);
             w.Write(tx);
             foreach (var arg in args) w.Write(arg);
         });
+        if (output != null) {
+            Send(s, 9, w => { w.Write(tx); w.Write((ulong)output.Length); });
+            Send(s, 12, w => { w.Write(tx); w.Write(output); });
+        }
         using var data = new MemoryStream();
         ulong? expected = null;
         while (true) {
@@ -243,7 +259,8 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
     }
 
     public int Batch(string root, Func<List<Entry>, IEnumerable<Entry>> select, Action<string>? progress = null,
-        Action<TransferProgress>? transfer = null, CancellationToken token = default, Action<Entry,string>? onSaved = null)
+        Action<TransferProgress>? transfer = null, CancellationToken token = default, Action<Entry,string,string>? onSaved = null,
+        Func<BatteryCheck,bool>? beforeCopy = null)
     {
         int saved = 0;
         Session(progress, (s, files) => {
@@ -261,6 +278,8 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
                 if (file.Size is not > 0) throw new IOException($"Unknown or empty size: {file.Name}");
             }
             long total = jobs.Sum(j => j.file.Size!.Value);
+            // Last chance to stop before a long transfer drains a low battery.
+            if (jobs.Count > 0 && beforeCopy != null && !beforeCopy(new(Battery(s), jobs.Count, total))) return;
             long completed = 0;
             foreach (var job in jobs) {
                 token.ThrowIfCancellationRequested();
@@ -271,7 +290,7 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
                 var hash = Save(s, job, path, null, progress, Report, token);
                 completed += job.file.Size!.Value;
                 saved++;
-                onSaved?.Invoke(job.file, Path.GetFullPath(path));
+                onSaved?.Invoke(job.file, Path.GetFullPath(path), hash);
                 progress?.Invoke($"Saved {path} SHA-256 {hash}");
             }
         }, token);

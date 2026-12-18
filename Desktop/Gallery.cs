@@ -102,7 +102,7 @@ public partial class MainWindow
         Headline.Text = "Loading thumbnails…";
         Amount.Text = "";
         Status.Text = "Connecting to camera…";
-        Link.Text = "EOS 80D   /   Connecting";
+        ShowLink("Connecting");
         Lamp.Fill = Brushes.Orange;
         try {
             await ResolveAddress(token);
@@ -127,13 +127,13 @@ public partial class MainWindow
             Headline.Text = $"{inventory.Count:N0} files on camera";
             Status.Text = images.Values.Any(x => x == null) ? "Some previews unavailable. You can still select those files." :
                 "Tick images across pages, then choose Download selected.";
-            Link.Text = "EOS 80D   /   Session complete";
+            ShowLink("Session complete");
             Lamp.Fill = Brushes.LightGreen;
         } catch (Exception ex) {
             verifiedAt = default;
             Headline.Text = token.IsCancellationRequested ? "Cancelled" : "Preview unavailable";
             Status.Text = token.IsCancellationRequested ? "Preview loading stopped. No photos saved." : ex.GetBaseException().Message;
-            Link.Text = "EOS 80D   /   Standby";
+            ShowLink("Standby");
             Lamp.Fill = Brushes.LightSlateGray;
             UpdateTools();
         } finally { EndOperation(); }

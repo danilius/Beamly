@@ -147,17 +147,38 @@ class SmokeTest
             Run("InfoButton", simulator.Simulate(), "2 files to copy");
             if (((DockPanel)window.FindName("Details")).Visibility != Visibility.Visible) throw new Exception("Info failed to expand");
             if (Directory.GetFiles(archive,"*",SearchOption.AllDirectories).Length != 1) throw new Exception("Info wrote files");
+            BatteryCheck? asked = null;
+            window.ConfirmLowBattery = check => { asked = check; return false; };
+            Run("DownloadButton", simulator.Simulate(payload,batch:true,battery:10,declined:true), "Download not started");
+            if (asked is not { Level: 10, Files: 2 } || Directory.GetFiles(archive,"*",SearchOption.AllDirectories).Length != 1)
+                throw new Exception("Low battery prompt did not stop the download");
+            window.ConfirmLowBattery = _ => throw new Exception("Prompted with a charged battery");
+            Console.WriteLine("Passed low-battery prompt before copying.");
             using var pauseTransfer = new ManualResetEventSlim();
-            Run("DownloadButton", simulator.Simulate(payload,batch:true,pauseTransfer:pauseTransfer.Set), "Cancelled",pauseTransfer);
+            Run("DownloadButton", simulator.Simulate(payload,batch:true,pauseTransfer:pauseTransfer.Set,battery:80), "Cancelled",pauseTransfer);
             if (!((TextBlock)window.FindName("Status")).Text.StartsWith("1 of 2 files saved") ||
                 Directory.GetFiles(archive,"*.part",SearchOption.AllDirectories).Length > 0 ||
                 !File.ReadAllBytes(Path.Combine(archive,"02_12_2026","IMG_0001.CR2")).SequenceEqual(payload))
                 throw new Exception("Failed to preserve completed files or remove partial transfer");
-            Run("DownloadButton", simulator.Simulate(payload,batch:true,retry:true), "1 file saved");
+            Run("DownloadButton", simulator.Simulate(payload,batch:true,retry:true,battery:80), "1 file saved");
             if (((DataGrid)window.FindName("History")).Items.Count != 2) throw new Exception("Download history wrong after retry");
             Console.WriteLine("Passed Details auto-scan, Info expand and live download history.");
             Console.WriteLine("Passed cancellation during stalled scan, partial second file and retry.");
             if (Directory.GetFiles(archive,"*",SearchOption.AllDirectories).Length != 3) throw new Exception("Incorrect file count");
+            Run("SafeCheck", Task.CompletedTask, "Safe to format");
+            if (!((TextBlock)window.FindName("Summary")).Text.StartsWith("2 re-verified by SHA-256, 1 matched by name and size"))
+                throw new Exception("Safe check summary wrong: " + ((TextBlock)window.FindName("Summary")).Text);
+            var archived = Path.Combine(archive,"02_12_2026","IMG_0001.CR2");
+            var original = File.ReadAllBytes(archived);
+            var damaged = (byte[])original.Clone();
+            damaged[^1] ^= 1;
+            File.WriteAllBytes(archived,damaged);
+            Run("SafeCheck", Task.CompletedTask, "Not safe to format");
+            var flagged = ((DataGrid)window.FindName("Table")).Items.Cast<Result>().ToArray();
+            if (flagged is not [{ Status: "Changed since download" }] || flagged[0].File.Name != "IMG_0001.CR2")
+                throw new Exception("Changed archive copy not flagged");
+            File.WriteAllBytes(archived,original);
+            Console.WriteLine("Passed safe-to-format check and detection of a changed archive copy.");
             if (File.Exists("ref/IMG_1100.CR2")) {
                 var bytes = File.ReadAllBytes("ref/IMG_1100.CR2");
                 var ifd = 16;

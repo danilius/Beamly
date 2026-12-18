@@ -25,6 +25,18 @@ public partial class MainWindow : Window
     readonly System.Collections.ObjectModel.ObservableCollection<SavedFile> history = [];
     const string ReviewFilter = "Needs review";
     bool copying;
+    bool clockReadable;
+    string modelName = "EOS camera";
+    string cameraName { get => modelName; set { modelName = value; ModelLabel.Text = value; } }
+
+    // "Canon EOS 80D" -> "EOS 80D" for the status line and dialogs.
+    static string ShortName(string model)
+    {
+        model = model.Trim();
+        return model.StartsWith("Canon ",StringComparison.OrdinalIgnoreCase) ? model[6..] : model.Length > 0 ? model : "EOS camera";
+    }
+
+    void ShowLink(string state) => Link.Text = $"{cameraName}   /   {state}";
 
     public MainWindow() : this(Inventory.Profile(),
         (address, id) => new Camera(address, id), CameraDiscovery.FindAsync) { }
@@ -120,7 +132,7 @@ public partial class MainWindow : Window
         EmptyFiles.Visibility = Visibility.Visible;
         EmptyFiles.Text = "Press Info to scan the camera.";
         Busy.Value = 0;
-        Link.Text = "EOS 80D   /   Standby";
+        ShowLink("Standby");
         Lamp.Fill = Brushes.LightSlateGray;
     }
 
@@ -137,7 +149,7 @@ public partial class MainWindow : Window
         if (settings) {
             candidates = [];
             Choices.Visibility = Visibility.Collapsed;
-            DiscoveryState.Text = "Discover an EOS 80D on this network or enter its address.";
+            DiscoveryState.Text = "Discover a Canon EOS camera on this network or enter its address.";
             Host.Focus();
             Host.SelectAll();
         }
@@ -182,8 +194,9 @@ public partial class MainWindow : Window
             Edit();
             Reset();
             if (match != null) {
+                cameraName = ShortName(match.Model);
                 Lamp.Fill = Brushes.LightGreen;
-                Link.Text = "EOS 80D   /   Found";
+                ShowLink("Found");
             }
         } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Beamly"); }
     }
@@ -194,6 +207,7 @@ public partial class MainWindow : Window
         Table.ItemsSource = label switch {
             "All files" => rows,
             ReviewFilter => rows.Where(r => r.NeedsReview).ToArray(),
+            NotSafeFilter => notSafe,
             _ => rows.Where(r => r.Status == label).ToArray()
         };
         if (Table.Items.Count > 0 && Table.IsVisible) Table.ScrollIntoView(Table.Items[0]);
@@ -222,6 +236,16 @@ public partial class MainWindow : Window
         HistoryCount.Text = $"{history.Count:N0} saved this session";
         if (History.IsVisible) History.ScrollIntoView(history[0]);
     }
+
+    DownloadLog Downloads => new(Path.Combine(Settings, "downloads.tsv"));
+
+    /// <summary>Replaces the low-battery dialog in automated tests.</summary>
+    public Func<BatteryCheck,bool>? ConfirmLowBattery { get; set; }
+
+    bool AllowLowBattery(BatteryCheck check) => ConfirmLowBattery?.Invoke(check) ?? MessageBox.Show(this,
+        $"The {cameraName} battery is at {check.Level}%.\n\nCopying {check.Files:N0} {(check.Files == 1 ? "file" : "files")} ({Size(check.Bytes)}) " +
+        "over Wi-Fi can take a while, and the camera may switch off part-way. Completed files are kept and Download picks up the rest later.\n\nCopy anyway?",
+        "Low camera battery", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     static string Size(double bytes) => bytes >= 1e9 ? $"{bytes / 1e9:0.##} GB" : $"{bytes / 1e6:0.##} MB";
 
@@ -287,7 +311,7 @@ public partial class MainWindow : Window
     {
         operation = cts;
         Model.Active = rotate;
-        SettingsButton.IsEnabled = PathPanel.IsEnabled = DownloadButton.IsEnabled = InfoButton.IsEnabled = ThumbTab.IsEnabled = CameraTab.IsEnabled = RefreshCamera.IsEnabled = GalleryTools.IsEnabled = SaveRows.IsEnabled = false;
+        SettingsButton.IsEnabled = PathPanel.IsEnabled = DownloadButton.IsEnabled = InfoButton.IsEnabled = ThumbTab.IsEnabled = CameraTab.IsEnabled = RefreshCamera.IsEnabled = GalleryTools.IsEnabled = SaveRows.IsEnabled = SafeCheck.IsEnabled = SetClock.IsEnabled = false;
         DownloadButton.Visibility = Visibility.Collapsed;
         CancelButton.Visibility = Visibility.Visible;
         CancelButton.IsEnabled = true;
@@ -303,7 +327,8 @@ public partial class MainWindow : Window
         Busy.IsIndeterminate = false;
         CancelButton.Visibility = Visibility.Collapsed;
         DownloadButton.Visibility = Visibility.Visible;
-        SettingsButton.IsEnabled = PathPanel.IsEnabled = DownloadButton.IsEnabled = InfoButton.IsEnabled = ThumbTab.IsEnabled = CameraTab.IsEnabled = RefreshCamera.IsEnabled = GalleryTools.IsEnabled = SaveRows.IsEnabled = true;
+        SettingsButton.IsEnabled = PathPanel.IsEnabled = DownloadButton.IsEnabled = InfoButton.IsEnabled = ThumbTab.IsEnabled = CameraTab.IsEnabled = RefreshCamera.IsEnabled = GalleryTools.IsEnabled = SaveRows.IsEnabled = SafeCheck.IsEnabled = true;
+        SetClock.IsEnabled = clockReadable;
         if (closeWhenIdle) Dispatcher.BeginInvoke(Close);
     }
 
@@ -318,18 +343,20 @@ public partial class MainWindow : Window
         if (!copy) DisplayTab(FilesTab);
         Summary.Text = Amount.Text = "";
         Headline.Text = "Connecting…";
-        Link.Text = "EOS 80D   /   Connecting";
+        ShowLink("Connecting");
         Lamp.Fill = Brushes.Orange;
         Status.Text = "Wake the camera and select Connect to smartphone.";
         var timer = new Stopwatch();
         int saved = 0, total = 0;
+        bool declined = false;
+        int? declinedLevel = null;
         var completed = new HashSet<Entry>();
         void Progress(string message)
         {
             if (!message.StartsWith("Reading object") && !message.StartsWith("Checking archive")) return;
             Dispatcher.Invoke(() => {
                 if (token.IsCancellationRequested) return;
-                Lamp.Fill = Brushes.LightGreen; Link.Text = "EOS 80D   /   Connected";
+                Lamp.Fill = Brushes.LightGreen; ShowLink("Connected");
                 Headline.Text = message.StartsWith("Reading") ? "Scanning camera…" : "Checking archive…";
                 Status.Text = message;
             });
@@ -376,10 +403,16 @@ public partial class MainWindow : Window
                     if (keys.Count != selected.Length || !keys.SetEquals(picked.Select(Key)) || picked.Count != keys.Count)
                         throw new IOException("Camera files changed or ambiguous. Scan again.");
                     return picked;
-                }, Progress, Transfer, token, (file,path) => {
+                }, Progress, Transfer, token, (file,path,hash) => {
+                    Downloads.Add(path,file.Size!.Value,hash);
                     saved++;
                     if (selected != null) completed.Add(file);
                     Dispatcher.Invoke(() => RecordSaved(file,path));
+                }, check => {
+                    if (!check.Low) return true;
+                    declined = !Dispatcher.Invoke(() => AllowLowBattery(check));
+                    if (declined) declinedLevel = check.Level;
+                    return !declined;
                 });
                 if (saved == 0 && comparison != null) return comparison;
                 Progress("Checking archive against the camera inventory…");
@@ -395,12 +428,16 @@ public partial class MainWindow : Window
                 if (ThumbTab.IsChecked == true) DisplayTab(FilesTab);
             }
             ShowRows(root,host,results);
+            if (declined) {
+                Headline.Text = "Download not started";
+                Status.Text = $"Camera battery is at {declinedLevel}%. Charge it, or press Download and choose Yes to copy anyway.";
+            }
             if (saved > 0) {
                 Headline.Text = $"{saved:N0} {(saved == 1 ? "file" : "files")} saved";
                 Amount.Text = "";
                 Busy.Value = 100;
             }
-            Link.Text = "EOS 80D   /   Session complete";
+            ShowLink("Session complete");
             Lamp.Fill = Brushes.LightGreen;
         } catch(Exception ex) when (token.IsCancellationRequested && ex is OperationCanceledException or IOException or ObjectDisposedException or System.Net.Sockets.SocketException) {
             Reset();
@@ -412,9 +449,9 @@ public partial class MainWindow : Window
             Headline.Text = copy ? "Download stopped" : "Scan stopped";
             Lamp.Fill = Brushes.Coral;
             verifiedAt = default;
-            Link.Text = total > 0 && ex is IOException ? "EOS 80D   /   Transfer stopped" : "EOS 80D   /   Check connection";
+            ShowLink(total > 0 && ex is IOException ? "Transfer stopped" : "Check connection");
             Status.Text = ex.GetBaseException().Message;
-            Summary.Text = "Check the archive and wake the 80D before retrying.";
+            Summary.Text = "Check the archive and wake the camera before retrying.";
         } finally {
             if (selected != null && ThumbTab.IsChecked == true && completed.Count > 0) {
                 chosen.RemoveWhere(item => completed.Any(done =>

@@ -28,7 +28,8 @@ public static class CameraDiscovery
         string Field(string key) => device?.Elements().FirstOrDefault(n=>n.Name.LocalName==key)?.Value.Trim() ?? "";
         var id = Field("UDN");
         if (!Field("manufacturer").Equals("Canon",StringComparison.OrdinalIgnoreCase) ||
-            !Field("modelName").Equals("Canon EOS 80D",StringComparison.OrdinalIgnoreCase) ||
+            // Any EOS body using Canon's smartphone service; Beamly is tested on the 80D.
+            !Field("modelName").StartsWith("Canon EOS ",StringComparison.OrdinalIgnoreCase) ||
             !id.StartsWith("uuid:",StringComparison.OrdinalIgnoreCase) ||
             !Guid.TryParse(id[5..],out var guid) || guid == Guid.Empty) return null;
         return new(address,guid,Field("modelName"),method);

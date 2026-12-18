@@ -2,11 +2,11 @@
 
 [Job list](TODO.md)
 
-Beamly reads the Canon EOS 80D over Wi-Fi without EOS Utility. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app currently lists and compares files.
+Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed and tested on the EOS 80D; other EOS bodies with Canon's smartphone Wi-Fi connection are recognised but untested. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app currently lists and compares files.
 
 ## Windows desktop
 
-Beamly looks for a Canon EOS 80D on startup and when a camera operation needs a fresh address. It checks the saved IP, sends SSDP discovery requests and listens for local announcements. The app verifies the model in the camera's UPnP description and remembers its unique ID for future IP changes. **Found** means the camera was discovered. The app opens a photo transfer session only when needed.
+Beamly looks for a Canon EOS camera on startup and when a camera operation needs a fresh address. It checks the saved IP, sends SSDP discovery requests and listens for local announcements. The app verifies the model in the camera's UPnP description and remembers its unique ID for future IP changes. **Found** means the camera was discovered. The app opens a photo transfer session only when needed.
 
 To search manually, wake the camera in **Connect to smartphone** mode and choose **Settings → Discover**. If multiple cameras appear, select the address and press **Save**. You can also enter the address manually. The search uses local IPv4 Ethernet and Wi-Fi interfaces. It does not sweep the subnet. The app checks again on demand rather than continuously polling the camera.
 
@@ -20,7 +20,9 @@ Build with `dotnet publish Desktop -c Release` and open `Desktop\bin\Release\net
 - **Cancel** or Esc interrupts scans, previews and downloads. Completed files stay in place. The current temporary file is removed. Press Download again to pick up missing files, starting the interrupted file from the beginning.
 - **Files** puts flagged entries first. Choose **Needs review** to isolate them, or select rows and choose **Save selected to** for separate copies.
 - **Details → Thumbnails** asks the camera for 12 previews at a time. Tick images across pages and use **Download selected** to choose a destination for the originals. Previously viewed pages are cached in memory. Refresh clears the cache and selection. The main Download button always copies missing files, independent of the selection.
-- **Camera** reads a snapshot of the camera body and card over Wi-Fi. Click the camera name in the title bar to open it directly without scanning the photos. Use **Refresh camera** for a new reading. The device version is shown as reported by the camera. Battery, clock and card values depend on what the camera exposes in its current mode. Unavailable values are left unestimated.
+- **Camera** reads a snapshot of the camera body and card over Wi-Fi. Click the camera name in the title bar to open it directly without scanning the photos. Use **Refresh camera** for a new reading. The device version is shown as reported by the camera. Battery, clock and card values depend on what the camera exposes in its current mode. Unavailable values are left unestimated. On EOS bodies the tab also shows how far the camera's UTC clock is from this PC and the camera's time zone. **Set camera clock** writes this PC's time to the camera after you confirm; the camera's time zone and daylight saving settings are not changed.
+- **Download** reads the camera battery after scanning. Below 25% it asks before copying starts.
+- **Safe to format?** in Files checks the latest scan: every camera file must have an archive copy that matches by name and size. Files Beamly downloaded are re-hashed and must still match the SHA-256 recorded at download time (`downloads.tsv` in the settings folder), so later damage to an archive copy is caught. Files archived before Beamly recorded hashes are matched by size only, and the summary says how many.
 - Saving selected files starts a new session and checks their names, dates and sizes again. Existing files are never replaced. Use a separate destination for a second copy.
 
 ## CLI batch and offline comparison

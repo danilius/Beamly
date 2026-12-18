@@ -13,15 +13,16 @@ public sealed partial class Camera
         }
     }
 
-    // 0xD113 is the camera's local time as seconds since 1970, formatted like the PTP DateTime property.
-    internal static string? EosClock(byte[] events)
+    // 0xD113 is the camera's local time and 0xD17C its UTC time, both as seconds since 1970.
+    internal static (DateTime? local, DateTime? utc) EosTimes(byte[] events)
     {
+        DateTime? local = null, utc = null;
         foreach (var (prop,value) in EosProperties(events)) {
-            if (prop != 0xd113 || value.Length < 4 || U(value) == 0) continue;
-            return DateTime.UnixEpoch.AddSeconds(U(value)).ToString("yyyyMMdd'T'HHmmss",
-                System.Globalization.CultureInfo.InvariantCulture);
+            if (value.Length < 4 || U(value) == 0) continue;
+            if (prop == 0xd113) local = DateTime.UnixEpoch.AddSeconds(U(value));
+            if (prop == 0xd17c) utc = DateTime.UnixEpoch.AddSeconds(U(value));
         }
-        return null;
+        return (local,utc);
     }
 
     void InspectEos(Stream s, ushort[] ops, Action<string> log)
