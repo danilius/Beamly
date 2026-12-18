@@ -86,15 +86,36 @@ public class MainActivity : Activity
         base.OnResume();
         Work.Changed += Changed;
         Refresh();
+        ScheduleCheck(0);
     }
 
     protected override void OnPause()
     {
         Work.Changed -= Changed;
+        checks.RemoveCallbacksAndMessages(null);
         base.OnPause();
     }
 
-    void Changed() => RunOnUiThread(Refresh);
+    // Transfers report progress many times a second; redraw at most ten times a second so the screen stays responsive.
+    int redrawPending;
+    void Changed()
+    {
+        if (Interlocked.Exchange(ref redrawPending, 1) == 1) return;
+        checks.PostDelayed(() => { Interlocked.Exchange(ref redrawPending, 0); Refresh(); }, 100);
+    }
+
+    // Confirms now and then that the camera still answers; the interval is set in Settings.
+    readonly Handler checks = new(Looper.MainLooper!);
+    void ScheduleCheck(long delay)
+    {
+        checks.RemoveCallbacksAndMessages(checkToken);
+        checks.PostAtTime(async () => {
+            await Work.Check(this);
+            int minutes = Store.CheckMinutes(this);
+            if (minutes > 0) ScheduleCheck(minutes * 60_000L);
+        }, checkToken, SystemClock.UptimeMillis() + delay);
+    }
+    readonly Java.Lang.Object checkToken = new Java.Lang.String("check");
 
     sealed class Back(Action go) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
     {
@@ -147,7 +168,11 @@ public class MainActivity : Activity
         row.SetGravity(GravityFlags.CenterVertical);
         logo = new Aperture(this) { LayoutParameters = new LinearLayout.LayoutParams(this.Dp(22), this.Dp(22)) };
         row.AddView(logo);
-        back = Look.Text(this, "‹", 26, Look.Bright, heading: true);
+        back = Look.Text(this, "‹", 39, Look.Bright, heading: true);
+        back.TextScaleX = 2;
+        back.SetIncludeFontPadding(false);
+        back.Gravity = GravityFlags.Center;
+        back.SetMinWidth(this.Dp(48));
         back.Click += (_, _) => Show(Screen.Main);
         back.Visibility = ViewStates.Gone;
         row.AddView(back);
@@ -221,12 +246,12 @@ public class MainActivity : Activity
         });
         Refresh();
         if (next == Screen.Camera && Work.Body == null && !Work.Running) _ = Work.ReadBody(this);
-        if (next == Screen.Thumbs && pages.Count == 0 && !Work.Running) _ = LoadPage(0);
+        if (next == Screen.Thumbs) { Thumbs.Wanted = true; Work.StartFeed(this); }
     }
 
     void Refresh()
     {
-        link.Text = $"{Work.CameraName}  /  {Work.Link}";
+        link.Text = Work.CameraName;
         lamp.SetTextColor(Work.Lamp);
         if (screen == Screen.Main) {
             camera.Active = Work.Busy;
@@ -300,7 +325,7 @@ public class MainActivity : Activity
         download = Look.Primary(this, "⤓  Download");
         download.Click += (_, _) => { if (Work.Running) Work.Cancel(); else _ = Work.Scan(this, true); };
         panel.AddView(download, new LinearLayout.LayoutParams(-1, this.Dp(58)));
-        info = Look.Secondary(this, "ⓘ  Info", 17);
+        info = Look.Secondary(this, "⟳  Scan Camera", 17);
         info.Click += (_, _) => _ = Work.Scan(this, false);
         panel.AddView(info.Margins(0, 8, 0, 0));
         info.LayoutParameters!.Height = this.Dp(52);
@@ -369,7 +394,7 @@ public class MainActivity : Activity
         var list = new ListView(this) { Adapter = adapter, Divider = null, ChoiceMode = ChoiceMode.None };
         list.SetBackgroundColor(Look.RowA);
         page.AddView(list, new LinearLayout.LayoutParams(-1, 0, 1) { LeftMargin = this.Dp(10), RightMargin = this.Dp(10) });
-        var empty = Look.Text(this, "Press Info to scan the camera.", 13, Look.Muted);
+        var empty = Look.Text(this, "Press Scan Camera to read the camera.", 13, Look.Muted);
         empty.Gravity = GravityFlags.Center;
         page.AddView(empty.Pad(0, 12, 0, 0));
 
@@ -453,28 +478,7 @@ public class MainActivity : Activity
 
     // ---------- Thumbnails ----------
 
-    const int PageSize = 12;
-    readonly Dictionary<int, List<(Entry entry, Bitmap? image)>> pages = [];
     readonly HashSet<Entry> picked = [];
-    List<Entry>? order;
-    int pageIndex;
-
-    async Task LoadPage(int index)
-    {
-        if (pages.ContainsKey(index)) { pageIndex = index; refresh?.Invoke(); return; }
-        var received = new List<(Entry, Bitmap?)>();
-        var inventory = order ?? (Work.Rows.Length > 0 ? Work.Rows.Select(r => r.File).Reverse().OrderByDescending(f => f.Captured).ToList() : null);
-        await Work.Thumbnails(this, inventory, index, PageSize, list => order = list, (entry, jpeg) => {
-            Bitmap? image = null;
-            if (jpeg != null) {
-                var bounds = new BitmapFactory.Options { InSampleSize = 2 };
-                image = BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length, bounds);
-            }
-            lock (received) received.Add((entry, image));
-        });
-        if (received.Count > 0) { pages[index] = received; pageIndex = index; }
-        RunOnUiThread(() => refresh?.Invoke());
-    }
 
     // Page arrows: large enough to hit with a thumb, without the font's extra line padding.
     TextView Chevron(string mark)
@@ -486,26 +490,33 @@ public class MainActivity : Activity
         return view;
     }
 
+    // Pages turn at once; tiles still on their way show a spinner and fill in as the background feed delivers them.
     View ThumbsScreen()
     {
+        string shown = "";
         var page = Look.Column(this);
         page.AddView(Tabs().Pad(10, 10, 10, 0));
         var tools = Look.Row(this).Pad(12, 10, 12, 0);
         tools.SetGravity(GravityFlags.CenterVertical);
         var reload = Look.Text(this, "⟳", 20, Look.Fore);
-        reload.Click += (_, _) => { if (Work.Running) return; pages.Clear(); picked.Clear(); order = null; _ = LoadPage(0); };
+        reload.Click += (_, _) => { if (Work.Running) return; picked.Clear(); _ = Work.RestartFeed(this); };
         tools.AddView(reload);
         var previous = Chevron("«");
-        previous.Click += (_, _) => { if (!Work.Running && pageIndex > 0) _ = LoadPage(pageIndex - 1); };
+        previous.Click += (_, _) => { if (Thumbs.Page > 0) { Thumbs.Page--; refresh?.Invoke(); } };
         tools.AddView(previous.Margins(16, 0, 8, 0, wrap: true));
         var label = Look.Text(this, "", 14);
         tools.AddView(label);
         var next = Chevron("»");
-        next.Click += (_, _) => { if (!Work.Running && order != null && (pageIndex + 1) * PageSize < order.Count) _ = LoadPage(pageIndex + 1); };
+        next.Click += (_, _) => {
+            if (Thumbs.Page + 1 >= Thumbs.Pages) return;
+            Thumbs.Page++;
+            refresh?.Invoke();
+            Work.StartFeed(this);
+        };
         tools.AddView(next.Margins(8, 0, 0, 0, wrap: true));
         tools.AddView(Look.Spacer(this));
         var clear = Look.Text(this, "Clear", 14);
-        clear.Click += (_, _) => { picked.Clear(); refresh?.Invoke(); };
+        clear.Click += (_, _) => { picked.Clear(); shown = ""; refresh?.Invoke(); };
         tools.AddView(clear);
         page.AddView(tools);
         var grid = new GridView(this) { NumColumns = 3 };
@@ -526,34 +537,54 @@ public class MainActivity : Activity
         };
         page.AddView(get.Margins(10, 0, 10, 0));
         get.LayoutParameters!.Height = this.Dp(48);
-        page.AddView(Footer($"{PageSize} per page"));
+        page.AddView(Footer(""));
         grid.ItemClick += (_, e) => {
-            var entry = tiles[e.Position].entry;
+            var entry = tiles[e.Position];
             if (!picked.Remove(entry)) picked.Add(entry);
+            shown = "";
             refresh?.Invoke();
         };
         refresh = () => {
-            int total = order?.Count ?? 0;
-            label.Text = total == 0 ? (Work.Running ? "Loading…" : "No previews") : $"{pageIndex + 1} / {(total + PageSize - 1) / PageSize}";
-            tiles.Items = pages.GetValueOrDefault(pageIndex) ?? [];
+            int pages = Thumbs.Pages, loaded = Thumbs.Loaded, total = Thumbs.Order?.Count ?? 0;
+            label.Text = pages == 0 ? (Work.Feeding ? "Reading files…" : "No previews") : $"{Thumbs.Page + 1} / {pages}";
             get.Text = picked.Count > 0 ? $"Download ({picked.Count})" : "Download selected";
             Look.Enable(get, picked.Count > 0 && !Work.Running);
-            summary.Text = Work.Running ? Work.Status : $"{PageSize} per page";
+            Look.Enable(previous, Thumbs.Page > 0);
+            Look.Enable(next, Thumbs.Page + 1 < pages);
+            summary.Text = Thumbs.Error is { } error ? $"Previews stopped: {error}"
+                : total > 0 && loaded < total ? $"Loading previews {loaded:N0} of {total:N0}"
+                : Work.Running ? "Previews resume after the camera is free."
+                : total > 0 ? $"{total:N0} previews" : "";
+            var entries = Thumbs.PageEntries();
+            // Rebuild tiles only when something on this page changed.
+            var key = $"{Thumbs.Page}/{entries.Length}/{entries.Count(e => Thumbs.TryGet(e, out _))}/{picked.Count}";
+            if (key == shown) return;
+            shown = key;
+            tiles.Items = entries;
         };
         return page;
     }
 
-    sealed class TileAdapter(Context context, HashSet<Entry> picked) : BaseAdapter<(Entry entry, Bitmap? image)>
+    sealed class TileAdapter(Context context, HashSet<Entry> picked) : BaseAdapter<Entry>
     {
-        List<(Entry entry, Bitmap? image)> items = [];
-        public List<(Entry entry, Bitmap? image)> Items { set { items = value; NotifyDataSetChanged(); } }
-        public override int Count => items.Count;
-        public override (Entry entry, Bitmap? image) this[int position] => items[position];
+        Entry[] items = [];
+        readonly Dictionary<Entry, Bitmap?> decoded = [];
+        public Entry[] Items
+        {
+            set {
+                // Keep decoded images for the page on screen only.
+                foreach (var old in decoded.Keys.Except(value).ToArray()) decoded.Remove(old);
+                items = value;
+                NotifyDataSetChanged();
+            }
+        }
+        public override int Count => items.Length;
+        public override Entry this[int position] => items[position];
         public override long GetItemId(int position) => position;
 
         public override View GetView(int position, View? convertView, ViewGroup? parent)
         {
-            var (entry, image) = items[position];
+            var entry = items[position];
             bool on = picked.Contains(entry);
             var tile = Look.Column(context).Pad(6, 6, 6, 6);
             tile.Background = new ChamferDrawable(context, Color.ParseColor("#1B2026"), on ? Look.Amber : Color.ParseColor("#5A6470"));
@@ -561,16 +592,22 @@ public class MainActivity : Activity
             top.AddView(Look.Text(context, on ? "☑" : "☐", 16, on ? Look.Amber : Look.Fore), Look.Weight());
             top.AddView(Look.Hazard(context, 3, on ? Look.Amber : Look.Dim));
             tile.AddView(top);
-            if (image != null) {
+            var frame = new FrameLayout(context);
+            frame.SetBackgroundColor(Look.Page);
+            tile.AddView(frame, new LinearLayout.LayoutParams(-1, context.Dp(70)));
+            if (!Thumbs.TryGet(entry, out var jpeg)) {
+                var spinner = new ProgressBar(context) { Indeterminate = true };
+                spinner.IndeterminateTintList = Android.Content.Res.ColorStateList.ValueOf(Look.Amber);
+                frame.AddView(spinner, new FrameLayout.LayoutParams(context.Dp(26), context.Dp(26), GravityFlags.Center));
+            } else if (jpeg != null && (decoded.TryGetValue(entry, out var image) ? image : decoded[entry] = BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length)) is { } bitmap) {
                 var picture = new ImageView(context);
-                picture.SetImageBitmap(image);
+                picture.SetImageBitmap(bitmap);
                 picture.SetScaleType(ImageView.ScaleType.CenterCrop);
-                tile.AddView(picture, new LinearLayout.LayoutParams(-1, context.Dp(70)));
+                frame.AddView(picture, new FrameLayout.LayoutParams(-1, -1));
             } else {
                 var none = Look.Text(context, "No preview", 11, Look.Muted);
                 none.Gravity = GravityFlags.Center;
-                none.SetBackgroundColor(Look.Page);
-                tile.AddView(none, new LinearLayout.LayoutParams(-1, context.Dp(70)));
+                frame.AddView(none, new FrameLayout.LayoutParams(-1, -1));
             }
             var name = Look.Text(context, entry.Name, 11, on ? Look.AmberText : Look.Fore);
             name.Gravity = GravityFlags.Center;
@@ -830,12 +867,32 @@ public class MainActivity : Activity
             Store.SaveCamera(this, ip, match?.Id ?? (ip == Store.Host(this) ? Store.CameraId(this) : null));
             if (match != null) Work.CameraName = match.Model.StartsWith("Canon ") ? match.Model[6..] : match.Model;
             Work.Rows = [];
-            pages.Clear();
-            order = null;
+            Thumbs.Reset(null);
             Show(Screen.Main);
         };
 
         if (CameraWifi.Supported) page.AddView(DirectPanel().Margins(0, 12, 0, 0));
+
+        // How often the dot beside the camera's name is confirmed.
+        var watch = Look.Column(this).Pad(14, 14, 14, 14);
+        watch.Background = new PanelDrawable(this);
+        page.AddView(watch.Margins(0, 12, 0, 0));
+        watch.AddView(Look.Caption(this, "Connection check"));
+        int[] minutes = [0, 1, 2, 5, 10, 15, 30];
+        var labels = minutes.Select(m => m == 0 ? "Only when Beamly opens" : m == 1 ? "Every minute" : $"Every {m} minutes").ToList();
+        var interval = new Spinner(this) { Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, labels) };
+        interval.Background = new ChamferDrawable(this, Look.Steel, Color.ParseColor("#6B7682"), 0);
+        int chosen = Array.IndexOf(minutes, Store.CheckMinutes(this));
+        interval.SetSelection(chosen < 0 ? 2 : chosen);
+        interval.ItemSelected += (_, e) => {
+            if (minutes[e.Position] == Store.CheckMinutes(this)) return;
+            Store.SaveCheckMinutes(this, minutes[e.Position]);
+            ScheduleCheck(0);
+        };
+        watch.AddView(interval.Margins(0, 8, 0, 0));
+        interval.LayoutParameters!.Height = this.Dp(40);
+        watch.AddView(Look.Text(this, "The dot beside the camera's name turns green while the camera answers and red when it does not. " +
+            "Checks are light and skipped while Beamly is already talking to the camera.", 12, Look.Muted).Margins(0, 8, 0, 0));
 
         var place = Look.Column(this).Pad(14, 14, 14, 14);
         place.Background = new PanelDrawable(this);

@@ -93,6 +93,19 @@ public static class CameraDiscovery
         }
     }
 
+    /// <summary>Light reachability check: reads the camera's UPnP description without opening a photo session.</summary>
+    public static async Task<FoundCamera?> CheckAsync(string address, CancellationToken token)
+    {
+        if (!IPAddress.TryParse(address,out var ip) || ip.AddressFamily != AddressFamily.InterNetwork) return null;
+        try {
+            var xml = await Http.GetStringAsync(new Uri($"http://{ip}:49152{Path}"),token);
+            return Identify(xml,ip.ToString(),"Check");
+        } catch (Exception e) when (e is HttpRequestException or OperationCanceledException or XmlException or IOException) {
+            if (e is not OperationCanceledException || !token.IsCancellationRequested) Log?.Invoke($"Check {ip}: {e.Message}");
+            return null;
+        }
+    }
+
     public static async Task<FoundCamera[]> FindAsync(string? saved, Guid? preferred, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);

@@ -17,6 +17,10 @@ static class Store
     public static void SaveCamera(Context c, string host, Guid? id) =>
         Prefs(c).Edit()!.PutString("host", host)!.PutString("camera", id?.ToString() ?? "")!.Apply();
 
+    /// <summary>Minutes between connection checks; 0 checks only when the app opens.</summary>
+    public static int CheckMinutes(Context c) => Prefs(c).GetInt("checkMinutes", 2);
+    public static void SaveCheckMinutes(Context c, int minutes) => Prefs(c).Edit()!.PutInt("checkMinutes", minutes)!.Apply();
+
     public static string CameraSsid(Context c) => Prefs(c).GetString("ssid", "") ?? "";
     // The camera's own Wi-Fi password, as shown on its screen; kept in this app's private settings.
     public static string CameraPassword(Context c) => Prefs(c).GetString("ssidPassword", "") ?? "";
@@ -69,9 +73,15 @@ static class Work
 {
     public static event Action? Changed;
     public static string Headline = "Ready to scan",
-        Status = "Download missing files or use Info to check how many need copying.",
-        Summary = "", Amount = "", Link = "Standby", CameraName = "EOS camera";
-    public static Color Lamp = Look.Idle;
+        Status = "Download missing files, or press Scan Camera to see how many need copying.",
+        Summary = "", Amount = "", CameraName = "EOS camera";
+
+    public enum Reach { Unknown, Checking, Online, Offline }
+    /// <summary>Whether the camera answered last time: drives the dot beside its name.</summary>
+    public static Reach Connection = Reach.Unknown;
+    public static Color Lamp => Connection switch {
+        Reach.Online => Look.Good, Reach.Offline => Look.Coral, Reach.Checking => Look.AmberText, _ => Look.Idle
+    };
     public static double Progress;
     public static bool Copying, Busy;
     public static Result[] Rows = [];
@@ -106,7 +116,7 @@ static class Work
     }
 
     static string Size(double bytes) => bytes >= 1e9 ? $"{bytes / 1e9:0.##} GB" : $"{bytes / 1e6:0.##} MB";
-    static void SetLink(string state, Color lamp) { Link = state; Lamp = lamp; }
+    static void Mark(Reach state) => Connection = state;
 
     // Runs one camera operation on a worker thread with Wi-Fi routing and cancellation.
     static async Task Run(Context c, string connecting, Action<CancellationToken> body, Action<Exception, bool> failed)
@@ -114,13 +124,15 @@ static class Work
         if (Running) return;
         cts = new CancellationTokenSource();
         var token = cts.Token;
+        var before = Connection;
         Busy = true;
         Progress = 0;
         Headline = connecting;
-        Status = "Wake the camera and select Connect to smartphone.";
+        Status = "Connecting to the camera…";
         Summary = Amount = "";
-        SetLink("Connecting", Look.AmberText);
+        if (Connection != Reach.Online) Mark(Reach.Checking);
         Notify();
+        await StopFeed();
         try {
             await Task.Run(() => {
                 CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
@@ -134,7 +146,9 @@ static class Work
             cts = null;
             Busy = Copying = false;
             Question = null;
+            if (Connection == Reach.Checking) Connection = before;
             Notify();
+            StartFeed(c);
         }
     }
 
@@ -151,12 +165,11 @@ static class Work
             Headline = "Cancelled";
             Status = total > 0 ? $"{saved} of {total} files saved. Completed files kept." : "Scan cancelled. No files copied.";
             Summary = "Download skips files already saved.";
-            SetLink("Standby", Look.Idle);
         } else {
             Headline = copy ? "Download stopped" : "Scan stopped";
             Status = e.Message;
             Summary = "Check the archive and wake the camera before retrying.";
-            SetLink(total > 0 && e is IOException ? "Transfer stopped" : "Check connection", Look.Coral);
+            Mark(Reach.Offline);
         }
     }
 
@@ -210,7 +223,7 @@ static class Work
                 if (!message.StartsWith("Reading object") && !message.StartsWith("Checking archive")) return;
                 Headline = message.StartsWith("Reading") ? "Scanning camera…" : "Checking archive…";
                 Status = message;
-                SetLink("Connected", Look.Good);
+                Mark(Reach.Online);
                 Notify();
             }
             Result[] Compare(List<Entry> files) =>
@@ -267,6 +280,8 @@ static class Work
                     return reply;
                 });
             }
+            Thumbs.Update(inventory);
+            Thumbs.Wanted = true;
             var results = saved == 0 && comparison != null ? comparison : Compare(inventory);
             token.ThrowIfCancellationRequested();
             bool declined = Headline == "Download not started";
@@ -278,7 +293,7 @@ static class Work
                 Amount = "";
                 Progress = 100;
             }
-            SetLink("Session complete", Look.Good);
+            Mark(Reach.Online);
         }, (e, cancelled) => Failed(e, cancelled, copy, saved, total));
     }
 
@@ -290,29 +305,101 @@ static class Work
         if (model.Length > 0) CameraName = model;
         Headline = "Camera read";
         Status = "Camera information updated.";
-        SetLink("Session complete", Look.Good);
+        Mark(Reach.Online);
     }, (e, cancelled) => {
         BodyMessage = cancelled ? "Camera check cancelled." : e.Message;
         Headline = "Ready to scan";
-        SetLink("Standby", Look.Idle);
     });
 
     public static Task SetClock(Context c) => Run(c, "Setting clock…", token => {
         Open(c).SetClock(token);
         Headline = "Clock set";
         Status = "Camera clock set from this phone.";
-    }, (e, cancelled) => { BodyMessage = cancelled ? "Clock change cancelled." : e.Message; SetLink("Standby", Look.Idle); });
+    }, (e, cancelled) => { BodyMessage = cancelled ? "Clock change cancelled." : e.Message; });
 
-    /// <summary>Loads one page of camera thumbnails; receive runs on a worker thread.</summary>
-    public static Task Thumbnails(Context c, IReadOnlyList<Entry>? inventory, int page, int size,
-        Action<List<Entry>> ordered, Action<Entry, byte[]?> receive) =>
-        Run(c, "Loading previews…", token => {
-            var list = Open(c).Thumbnails(inventory, page, size, receive, token);
-            ordered(list);
-            Headline = $"{list.Count:N0} files on camera";
-            Status = "Tick files and tap Download selected.";
-            SetLink("Session complete", Look.Good);
-        }, (e, cancelled) => { Headline = cancelled ? "Cancelled" : "Previews stopped"; Status = e.Message; SetLink("Standby", Look.Idle); });
+    static CancellationTokenSource? feedCts;
+    static Task? feedTask;
+    static volatile bool feedStop;
+
+    /// <summary>True while thumbnails are streaming in the background.</summary>
+    public static bool Feeding => feedTask is { IsCompleted: false };
+
+    /// <summary>
+    /// Streams all thumbnails in one camera session, page on screen first. Runs only while nothing else
+    /// uses the camera: scans, downloads and camera reads stop it first and it resumes after them.
+    /// </summary>
+    public static void StartFeed(Context c)
+    {
+        if (Running || Feeding || !Thumbs.Wanted || Thumbs.Complete) return;
+        if (!System.Net.IPAddress.TryParse(Store.Host(c), out _)) return;
+        feedCts = new CancellationTokenSource();
+        var token = feedCts.Token;
+        var inventory = Thumbs.Order;
+        feedStop = false;
+        Thumbs.Error = null;
+        feedTask = Task.Run(() => {
+            try {
+                CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
+                using var route = new WifiRoute(c);
+                Open(c).ThumbnailFeed(inventory, list => { if (inventory == null) Thumbs.Reset(list); Notify(); },
+                    () => feedStop ? null : Thumbs.Next(),
+                    (entry, jpeg) => { Thumbs.Add(entry, jpeg); Mark(Reach.Online); Notify(); }, token);
+            } catch (Exception e) when (!token.IsCancellationRequested && !feedStop) {
+                Thumbs.Error = e.Message;
+                if (e.Message.StartsWith("Card contents changed")) Thumbs.Reset(null);
+                Mark(Reach.Offline);
+            } catch (Exception) {
+                // Stopped for another camera operation; it resumes afterwards.
+            }
+            Notify();
+        });
+        Notify();
+    }
+
+    /// <summary>Asks the feed to close its session cleanly, cutting it off if it does not finish promptly.</summary>
+    static async Task StopFeed()
+    {
+        if (feedTask is not { } task) return;
+        feedStop = true;
+        if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(8))) != task) feedCts?.Cancel();
+        try { await task; } catch (Exception) { }
+        feedTask = null;
+        feedCts?.Dispose();
+        feedCts = null;
+    }
+
+    /// <summary>Restarts thumbnails from scratch (another camera, or refresh on the Thumbs tab).</summary>
+    public static async Task RestartFeed(Context c)
+    {
+        await StopFeed();
+        Thumbs.Reset(null);
+        Thumbs.Wanted = true;
+        StartFeed(c);
+    }
+
+    /// <summary>
+    /// Light check that the camera still answers, without a photo session. Skipped while the camera is in use:
+    /// those operations update the dot themselves.
+    /// </summary>
+    public static async Task Check(Context c)
+    {
+        var host = Store.Host(c);
+        if (Running || Feeding || !System.Net.IPAddress.TryParse(host, out _)) return;
+        if (Connection != Reach.Online) { Mark(Reach.Checking); Notify(); }
+        bool ok;
+        try {
+            ok = await Task.Run(async () => {
+                CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
+                using var route = new WifiRoute(c);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                return await CameraDiscovery.CheckAsync(host, timeout.Token) != null;
+            });
+        } catch (Exception) { ok = false; }
+        if (Running || Feeding) return;
+        Mark(ok ? Reach.Online : Reach.Offline);
+        Notify();
+        if (ok) StartFeed(c);
+    }
 
     /// <summary>Safe to format? over the latest scan; no camera connection needed.</summary>
     public static async Task CheckFormat(Context c)
@@ -320,7 +407,7 @@ static class Work
         var archive = Store.Archive(c);
         if (Running || archive == null) return;
         if (Rows.Length == 0 || RowsArchive != archive.Label) {
-            Status = "Press Info to scan the camera, then check again.";
+            Status = "Press Scan Camera, then check again.";
             Notify();
             return;
         }
@@ -340,12 +427,10 @@ static class Work
             if (report.Safe) {
                 Headline = "Safe to format";
                 Status = $"All {report.Files:N0} camera files are in the archive.";
-                Lamp = Look.Good;
             } else {
                 Headline = report.Files == 0 ? "Nothing to check" : "Not safe to format";
                 Status = report.Changed.Length > 0 ? $"{report.Changed.Length:N0} archive copies changed since download."
                     : NotSafe.Length == 1 ? Explain(NotSafe[0]) : $"{NotSafe.Length:N0} camera files are not safely archived.";
-                Lamp = Look.Coral;
             }
         } catch (Exception e) {
             Headline = token.IsCancellationRequested ? "Check cancelled" : "Check stopped";
@@ -372,7 +457,7 @@ static class Work
             if (!all && (found.FirstOrDefault(f => f.Id == id) ?? (id == null && found.Length == 1 ? found[0] : null)) is { } camera) {
                 Store.SaveCamera(c, camera.Address, camera.Id);
                 CameraName = camera.Model.StartsWith("Canon ") ? camera.Model[6..] : camera.Model;
-                if (!Running) SetLink("Found", Look.Good);
+                if (!Running) Mark(Reach.Online);
                 Notify();
             }
             return found;

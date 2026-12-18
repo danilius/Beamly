@@ -108,7 +108,7 @@ static class CameraWifi
             if (callback != this) return;
             Network = null;
             if (retries < 3) { State = $"Looking for {ssid}…"; Changed?.Invoke(); Retry(); return; }
-            State = $"{ssid} not found. Check the camera's Wi-Fi is on; Beamly tries again when you press Info or Download.";
+            State = $"{ssid} not found. Check the camera's Wi-Fi is on; Beamly tries again when you press Scan Camera or Download.";
             Changed?.Invoke();
         }
 
@@ -116,7 +116,7 @@ static class CameraWifi
         {
             retries++;
             if (!OperatingSystem.IsAndroidVersionAtLeast(29)) return;
-            Task.Delay(1500).ContinueWith(_ => { if (callback != null && Network == null) Request(); });
+            Task.Delay(1500).ContinueWith(_ => { if (callback != null && Network == null && OperatingSystem.IsAndroidVersionAtLeast(29)) Request(); });
         }
     }
 }

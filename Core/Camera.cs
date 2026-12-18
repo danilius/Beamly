@@ -407,19 +407,38 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
             if (fileName != null) ordered = [ordered.Single(f => f.Name == fileName)];
             foreach (var entry in ordered.Skip(checked(page*pageSize)).Take(pageSize)) {
                 token.ThrowIfCancellationRequested();
-                var parts = entry.Path.Split('/');
-                uint handle = Convert.ToUInt32(parts[1],16);
-                if (inventory != null && ReadEntry(s,Convert.ToUInt32(parts[0],16),handle) != entry)
-                    throw new IOException("Card contents changed. Refresh thumbnails.");
-                byte[]? jpeg = null;
-                try { jpeg = Request(s,0x100A,handle); }
-                catch (ResponseError e) when (e.Code is 0x200A or 0x2005 or 0x2014) {
-                    // No thumbnail, unsupported operation, or unsupported format.
-                }
-                receive(entry,jpeg);
+                receive(entry,Thumbnail(s,entry,inventory != null));
             }
         }, token, inventory != null);
         return ordered;
+    }
+
+    /// <summary>
+    /// Streams thumbnails in one session. Before each file it asks <paramref name="next"/> which file to fetch,
+    /// so the caller can move the page being viewed to the front; null ends the session.
+    /// </summary>
+    public void ThumbnailFeed(IReadOnlyList<Entry>? inventory, Action<List<Entry>> ordered, Func<Entry?> next,
+        Action<Entry, byte[]?> receive, CancellationToken token = default, Action<string>? progress = null)
+    {
+        Session(progress, (s, files) => {
+            ordered(inventory?.ToList() ?? files.Select(x => x.file).Reverse().OrderByDescending(f => f.Captured).ToList());
+            while (next() is { } entry) {
+                token.ThrowIfCancellationRequested();
+                receive(entry,Thumbnail(s,entry,inventory != null));
+            }
+        }, token, inventory != null);
+    }
+
+    byte[]? Thumbnail(Stream s, Entry entry, bool check)
+    {
+        var parts = entry.Path.Split('/');
+        uint handle = Convert.ToUInt32(parts[1],16);
+        if (check && ReadEntry(s,Convert.ToUInt32(parts[0],16),handle) != entry)
+            throw new IOException("Card contents changed. Refresh thumbnails.");
+        try { return Request(s,0x100A,handle); }
+        catch (ResponseError e) when (e.Code is 0x200A or 0x2005 or 0x2014) {
+            return null; // No thumbnail, unsupported operation, or unsupported format.
+        }
     }
 
     List<Entry> Session(Action<string>? progress, Action<Stream, List<(Entry file, uint handle)>>? transfer,
