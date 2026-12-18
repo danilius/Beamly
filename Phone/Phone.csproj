@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework>
     <ApplicationId>uk.local.cardcheck</ApplicationId>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <OutputType>Exe</OutputType>
