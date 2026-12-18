@@ -32,10 +32,14 @@ static class Store
         Gallery(c) ? new GalleryArchive(c) : Tree(c) is { } tree ? new TreeArchive(c, Android.Net.Uri.Parse(tree)!) : null;
 }
 
-/// <summary>Routes this app's sockets over Wi-Fi, even when the camera's network has no internet.</summary>
+/// <summary>
+/// Routes this app's sockets over Wi-Fi, even when the camera's network has no internet. With no Wi-Fi
+/// network (the camera joined this phone's hotspot) nothing is bound: the hotspot's addresses are local.
+/// </summary>
 sealed class WifiRoute : IDisposable
 {
     readonly ConnectivityManager manager;
+    readonly bool bound;
     public WifiRoute(Context c)
     {
         manager = (ConnectivityManager)c.GetSystemService(Context.ConnectivityService)!;
@@ -43,10 +47,9 @@ sealed class WifiRoute : IDisposable
         var wifi = manager.GetAllNetworks().FirstOrDefault(n =>
             manager.GetNetworkCapabilities(n)?.HasTransport(TransportType.Wifi) == true);
 #pragma warning restore CA1422
-        if (wifi == null || !manager.BindProcessToNetwork(wifi))
-            throw new IOException("Join the camera's Wi-Fi or your home Wi-Fi first.");
+        bound = wifi != null && manager.BindProcessToNetwork(wifi);
     }
-    public void Dispose() => manager.BindProcessToNetwork(null);
+    public void Dispose() { if (bound) manager.BindProcessToNetwork(null); }
 }
 
 record Saved(DateTime At, Entry File, string Location);
