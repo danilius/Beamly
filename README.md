@@ -9,7 +9,7 @@ Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed a
 | App | Release | |
 |---|---|---|
 | **Android** (8 or later, 64-bit) | [Beamly for Android 1.0.0](https://github.com/danilius/Beamly/releases/tag/android-v1.0.0) | Download the APK on your phone and open it. |
-| **Windows** | Coming soon | Build from source for now (see below). |
+| **Windows** (64-bit) | [Beamly for Windows 1.0.0](https://github.com/danilius/Beamly/releases/tag/windows-v1.0.0) | Download the `.exe` and run it; .NET is included. |
 
 New to Beamly? The [wiki](https://github.com/danilius/Beamly/wiki) explains how to connect the camera and use each app.
 
