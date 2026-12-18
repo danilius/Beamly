@@ -2,7 +2,7 @@
 
 [Job list](TODO.md)
 
-Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed and tested on the EOS 80D; other EOS bodies with Canon's smartphone Wi-Fi connection are recognised but untested. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app currently lists and compares files.
+Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed and tested on the EOS 80D; other EOS bodies with Canon's smartphone Wi-Fi connection are recognised but untested. Inventory and single and batch RAW downloads were tested on an 80D using the Windows CLI. The Android app (tested on a Pixel 10 with Android 17) scans the camera, downloads to the phone gallery or a chosen folder, browses thumbnails, checks whether the card is safe to format and reads or sets the camera clock, over home Wi-Fi, the phone's hotspot or the camera's own Easy connection network.
 
 ## Windows desktop
 
