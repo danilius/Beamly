@@ -791,7 +791,28 @@ public class MainActivity : Activity
             field.SetTextColor(Look.Bright);
             field.SetHintTextColor(Look.Dim);
             field.SetSingleLine();
-            panel.AddView(field);
+            // SetSingleLine swaps in its own transformation, which would show the password; mask it again.
+            if (!secret) { panel.AddView(field); return field; }
+            field.TransformationMethod = Android.Text.Method.PasswordTransformationMethod.Instance;
+            // Eye toggle: hidden each time Settings opens; tap to read the password back, tap again to hide it.
+            var row = Look.Row(this);
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.AddView(field, Look.Weight());
+            var eye = Look.Text(this, "👁", 24, Look.Fore);
+            eye.Gravity = GravityFlags.Center;
+            eye.SetMinWidth(this.Dp(48));
+            eye.SetMinHeight(this.Dp(48));
+            eye.Alpha = 0.5f;
+            eye.ContentDescription = "Show password";
+            eye.Click += (_, _) => {
+                bool hidden = field.TransformationMethod is Android.Text.Method.PasswordTransformationMethod;
+                field.TransformationMethod = hidden ? Android.Text.Method.SingleLineTransformationMethod.Instance : Android.Text.Method.PasswordTransformationMethod.Instance;
+                field.SetSelection(field.Text?.Length ?? 0);
+                eye.Alpha = hidden ? 1f : 0.5f;
+                eye.ContentDescription = hidden ? "Hide password" : "Show password";
+            };
+            row.AddView(eye);
+            panel.AddView(row);
             return field;
         }
         var ssid = Field(Store.CameraSsid(this), "Network name, e.g. EOS80D-123_Canon0A", false);

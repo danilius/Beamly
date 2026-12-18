@@ -6,6 +6,10 @@ using System.Security.Cryptography;
 
 namespace Beamly;
 
+/// <summary>The camera answered but would not open a session for this client: it is not registered for the connection in use.</summary>
+public sealed class PairingRefusedException(uint code)
+    : IOException($"Camera refused pairing ({code}). Check camera registration.");
+
 public record Entry(string Name, long? Size, string Path, DateOnly? Captured = null)
 {
     public string? LocalPath { get; init; }
@@ -181,7 +185,7 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
         if (length > 16777216) throw new InvalidDataException("Oversized control packet.");
         var body = new byte[length];
         stream.ReadExactly(body);
-        if (kind == 5) throw new IOException($"Camera refused pairing ({U(body)}). Check camera registration.");
+        if (kind == 5) throw new PairingRefusedException(U(body));
         return (kind, body);
     }
 
@@ -418,15 +422,18 @@ public sealed partial class Camera(string host, Guid id, int port = 15740)
     /// so the caller can move the page being viewed to the front; null ends the session.
     /// </summary>
     public void ThumbnailFeed(IReadOnlyList<Entry>? inventory, Action<List<Entry>> ordered, Func<Entry?> next,
-        Action<Entry, byte[]?> receive, CancellationToken token = default, Action<string>? progress = null)
+        Action<Entry, byte[]?> receive, CancellationToken token = default, Action<string>? progress = null,
+        Action<CameraInfo>? body = null)
     {
         Session(progress, (s, files) => {
+            if (body != null) body(ReadBody(s,token));
+            if (inventory == null) ReadInventory(s,files,progress,token);
             ordered(inventory?.ToList() ?? files.Select(x => x.file).Reverse().OrderByDescending(f => f.Captured).ToList());
             while (next() is { } entry) {
                 token.ThrowIfCancellationRequested();
                 receive(entry,Thumbnail(s,entry,inventory != null));
             }
-        }, token, inventory != null);
+        }, token, skipScan:true);
     }
 
     byte[]? Thumbnail(Stream s, Entry entry, bool check)

@@ -118,6 +118,11 @@ static class Work
     static string Size(double bytes) => bytes >= 1e9 ? $"{bytes / 1e9:0.##} GB" : $"{bytes / 1e6:0.##} MB";
     static void Mark(Reach state) => Connection = state;
 
+    /// <summary>Failures that mean the camera cannot be used right now, as opposed to a problem with a file or the archive.</summary>
+    static bool Unreachable(Exception e) =>
+        e is PairingRefusedException or System.Net.Sockets.SocketException or TimeoutException
+        || e.InnerException is System.Net.Sockets.SocketException;
+
     // Runs one camera operation on a worker thread with Wi-Fi routing and cancellation.
     static async Task Run(Context c, string connecting, Action<CancellationToken> body, Action<Exception, bool> failed)
     {
@@ -140,7 +145,9 @@ static class Work
                 body(token);
             });
         } catch (Exception e) {
-            failed(e is AggregateException a ? a.GetBaseException() : e, token.IsCancellationRequested);
+            var cause = e is AggregateException a ? a.GetBaseException() : e;
+            if (!token.IsCancellationRequested && Unreachable(cause)) Mark(Reach.Offline);
+            failed(cause, token.IsCancellationRequested);
         } finally {
             cts.Dispose();
             cts = null;
@@ -337,19 +344,28 @@ static class Work
         var inventory = Thumbs.Order;
         feedStop = false;
         Thumbs.Error = null;
-        feedTask = Task.Run(() => {
-            try {
-                CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
-                using var route = new WifiRoute(c);
-                Open(c).ThumbnailFeed(inventory, list => { if (inventory == null) Thumbs.Reset(list); Notify(); },
-                    () => feedStop ? null : Thumbs.Next(),
-                    (entry, jpeg) => { Thumbs.Add(entry, jpeg); Mark(Reach.Online); Notify(); }, token);
-            } catch (Exception e) when (!token.IsCancellationRequested && !feedStop) {
-                Thumbs.Error = e.Message;
-                if (e.Message.StartsWith("Card contents changed")) Thumbs.Reset(null);
-                Mark(Reach.Offline);
-            } catch (Exception) {
-                // Stopped for another camera operation; it resumes afterwards.
+        feedTask = Task.Run(async () => {
+            // Right after another session the camera may still be closing it, so a first refusal is retried.
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    await Task.Delay(attempt == 1 ? 1000 : 3000, token);
+                    if (feedStop) break;
+                    CameraWifi.EnsureJoined(TimeSpan.FromSeconds(15));
+                    using var route = new WifiRoute(c);
+                    Open(c).ThumbnailFeed(inventory, list => { if (inventory == null) Thumbs.Reset(list); Notify(); },
+                        () => feedStop ? null : Thumbs.Next(),
+                        (entry, jpeg) => { Thumbs.Add(entry, jpeg); Mark(Reach.Online); Notify(); }, token);
+                    break;
+                } catch (Exception e) when (!token.IsCancellationRequested && !feedStop) {
+                    Android.Util.Log.Debug("Beamly", $"Thumbnails attempt {attempt}: {e.GetType().Name}: {e.Message}");
+                    if (e.Message.StartsWith("Card contents changed")) { Thumbs.Error = e.Message; Thumbs.Reset(null); break; }
+                    if (attempt < 3) continue;
+                    Thumbs.Error = e.Message;
+                    if (Unreachable(e)) Mark(Reach.Offline);
+                    break;
+                } catch (Exception) {
+                    break; // Stopped for another camera operation; it resumes afterwards.
+                }
             }
             Notify();
         });

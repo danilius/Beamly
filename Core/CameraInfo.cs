@@ -30,64 +30,67 @@ public sealed partial class Camera
     public CameraInfo ReadCameraInfo(CancellationToken token = default, Action<string>? log = null)
     {
         CameraInfo? info = null;
-        Session(null, (s,_) => {
-            using var r = new BinaryReader(new MemoryStream(Request(s,0x1001)));
-            r.ReadUInt16(); // PTP version
-            r.ReadUInt32(); // Vendor extension
-            r.ReadUInt16();
-            PtpText(r);
-            r.ReadUInt16(); // Functional mode
-            var operations = Codes(r);
-            Codes(r); // Events
-            var properties = Codes(r);
-            Codes(r); // Capture formats
-            Codes(r); // Image formats
-            string maker = PtpText(r), model = PtpText(r), version = PtpText(r), serial = PtpText(r);
-            var cards = new List<CameraStorage>();
-            try {
-                foreach (var id in Values(Request(s,0x1004))) {
-                    token.ThrowIfCancellationRequested();
-                    using var card = new BinaryReader(new MemoryStream(Request(s,0x1005,id)));
-                    card.BaseStream.Position = 6;
-                    var capacity = card.ReadUInt64();
-                    var free = card.ReadUInt64();
-                    card.ReadUInt32(); // Remaining images can be unknown.
-                    cards.Add(new(PtpText(card),capacity is 0 or ulong.MaxValue ? null : capacity,
-                        free == ulong.MaxValue ? null : free));
-                }
-            } catch (ResponseError) { /* Card unavailable. Body information is still useful. */ }
-
-            byte[] Try(ushort op, params uint[] args)
-            {
-                try { return Request(s,op,args); }
-                catch (ResponseError) { return []; }
-            }
-            var battery = properties.Contains((ushort)0x5001) ? Battery(s) : null;
-            var time = properties.Contains((ushort)0x5011) ? Try(0x1015,0x5011) : [];
-            string? clock = null;
-            TimeSpan? drift = null, zone = null;
-            if (time.Length > 0) {
-                using var value = new BinaryReader(new MemoryStream(time));
-                clock = PtpText(value);
-            }
-            // EOS bodies report their clock only through the event list, after remote and event modes are enabled.
-            if (clock == null && EnableEvents(s,operations)) {
-                for (int attempt = 0; attempt < 3 && clock == null; attempt++) {
-                    token.ThrowIfCancellationRequested();
-                    if (attempt > 0) Thread.Sleep(300);
-                    var (local,utc) = EosTimes(Try(0x9116));
-                    if (local is not DateTime shown) continue;
-                    clock = shown.ToString("yyyyMMdd'T'HHmmss",System.Globalization.CultureInfo.InvariantCulture);
-                    if (utc is DateTime camera) {
-                        drift = camera - DateTime.UtcNow;
-                        zone = shown - camera;
-                    }
-                }
-            }
-            if (log != null) InspectEos(s,operations,log);
-            info = new(maker,model,version,serial,operations,properties,cards,battery,clock,drift,zone);
-        },token,skipScan:true);
+        Session(null, (s,_) => info = ReadBody(s,token,log),token,skipScan:true);
         return info!;
+    }
+
+    CameraInfo ReadBody(Stream s, CancellationToken token, Action<string>? log = null)
+    {
+        using var r = new BinaryReader(new MemoryStream(Request(s,0x1001)));
+        r.ReadUInt16(); // PTP version
+        r.ReadUInt32(); // Vendor extension
+        r.ReadUInt16();
+        PtpText(r);
+        r.ReadUInt16(); // Functional mode
+        var operations = Codes(r);
+        Codes(r); // Events
+        var properties = Codes(r);
+        Codes(r); // Capture formats
+        Codes(r); // Image formats
+        string maker = PtpText(r), model = PtpText(r), version = PtpText(r), serial = PtpText(r);
+        var cards = new List<CameraStorage>();
+        try {
+            foreach (var id in Values(Request(s,0x1004))) {
+                token.ThrowIfCancellationRequested();
+                using var card = new BinaryReader(new MemoryStream(Request(s,0x1005,id)));
+                card.BaseStream.Position = 6;
+                var capacity = card.ReadUInt64();
+                var free = card.ReadUInt64();
+                card.ReadUInt32(); // Remaining images can be unknown.
+                cards.Add(new(PtpText(card),capacity is 0 or ulong.MaxValue ? null : capacity,
+                    free == ulong.MaxValue ? null : free));
+            }
+        } catch (ResponseError) { /* Card unavailable. Body information is still useful. */ }
+
+        byte[] Try(ushort op, params uint[] args)
+        {
+            try { return Request(s,op,args); }
+            catch (ResponseError) { return []; }
+        }
+        var battery = properties.Contains((ushort)0x5001) ? Battery(s) : null;
+        var time = properties.Contains((ushort)0x5011) ? Try(0x1015,0x5011) : [];
+        string? clock = null;
+        TimeSpan? drift = null, zone = null;
+        if (time.Length > 0) {
+            using var value = new BinaryReader(new MemoryStream(time));
+            clock = PtpText(value);
+        }
+        // EOS bodies report their clock only through the event list, after remote and event modes are enabled.
+        if (clock == null && EnableEvents(s,operations)) {
+            for (int attempt = 0; attempt < 3 && clock == null; attempt++) {
+                token.ThrowIfCancellationRequested();
+                if (attempt > 0) Thread.Sleep(300);
+                var (local,utc) = EosTimes(Try(0x9116));
+                if (local is not DateTime shown) continue;
+                clock = shown.ToString("yyyyMMdd'T'HHmmss",System.Globalization.CultureInfo.InvariantCulture);
+                if (utc is DateTime camera) {
+                    drift = camera - DateTime.UtcNow;
+                    zone = shown - camera;
+                }
+            }
+        }
+        if (log != null) InspectEos(s,operations,log);
+        return new(maker,model,version,serial,operations,properties,cards,battery,clock,drift,zone);
     }
 }
 
