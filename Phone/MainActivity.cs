@@ -480,51 +480,32 @@ public class MainActivity : Activity
 
     readonly HashSet<Entry> picked = [];
 
-    // Page arrows: large enough to hit with a thumb, without the font's extra line padding.
-    TextView Chevron(string mark)
-    {
-        var view = Look.Text(this, mark, 66, Look.Amber, heading: true);
-        view.SetIncludeFontPadding(false);
-        view.Gravity = GravityFlags.Center;
-        view.SetMinWidth(this.Dp(56));
-        return view;
-    }
-
-    // Pages turn at once; tiles still on their way show a spinner and fill in as the background feed delivers them.
+    // One long grid. The background feed fetches from the first tile on screen onwards, so wherever the user
+    // scrolls to fills in next; tiles still on their way show a spinner.
     View ThumbsScreen()
     {
-        string shown = "";
+        int shownLoaded = -1;
         var page = Look.Column(this);
         page.AddView(Tabs().Pad(10, 10, 10, 0));
         var tools = Look.Row(this).Pad(12, 10, 12, 0);
         tools.SetGravity(GravityFlags.CenterVertical);
-        var reload = Look.Text(this, "⟳", 20, Look.Fore);
+        var reload = Look.Text(this, "⟳", 24, Look.Fore);
         reload.Click += (_, _) => { if (Work.Running) return; picked.Clear(); _ = Work.RestartFeed(this); };
         tools.AddView(reload);
-        var previous = Chevron("«");
-        previous.Click += (_, _) => { if (Thumbs.Page > 0) { Thumbs.Page--; refresh?.Invoke(); } };
-        tools.AddView(previous.Margins(16, 0, 8, 0, wrap: true));
         var label = Look.Text(this, "", 14);
-        tools.AddView(label);
-        var next = Chevron("»");
-        next.Click += (_, _) => {
-            if (Thumbs.Page + 1 >= Thumbs.Pages) return;
-            Thumbs.Page++;
-            refresh?.Invoke();
-            Work.StartFeed(this);
-        };
-        tools.AddView(next.Margins(8, 0, 0, 0, wrap: true));
+        tools.AddView(label.Margins(16, 0, 0, 0, wrap: true));
         tools.AddView(Look.Spacer(this));
         var clear = Look.Text(this, "Clear", 14);
-        clear.Click += (_, _) => { picked.Clear(); shown = ""; refresh?.Invoke(); };
         tools.AddView(clear);
         page.AddView(tools);
-        var grid = new GridView(this) { NumColumns = 3 };
+        var grid = new GridView(this) { NumColumns = 3, FastScrollEnabled = true };
         grid.SetHorizontalSpacing(this.Dp(6));
         grid.SetVerticalSpacing(this.Dp(6));
         grid.SetPadding(this.Dp(10), this.Dp(10), this.Dp(10), this.Dp(10));
+        grid.SetClipToPadding(false);
         var tiles = new TileAdapter(this, picked);
         grid.Adapter = tiles;
+        grid.Scroll += (_, e) => Thumbs.Focus = e.FirstVisibleItem;
         page.AddView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         var get = Look.Primary(this, "Download selected");
         get.TextSize = 16;
@@ -538,82 +519,120 @@ public class MainActivity : Activity
         page.AddView(get.Margins(10, 0, 10, 0));
         get.LayoutParameters!.Height = this.Dp(48);
         page.AddView(Footer(""));
+        void Picked()
+        {
+            get.Text = picked.Count > 0 ? $"Download ({picked.Count})" : "Download selected";
+            Look.Enable(get, picked.Count > 0 && !Work.Running);
+            tiles.NotifyDataSetChanged();
+        }
+        clear.Click += (_, _) => { picked.Clear(); Picked(); };
         grid.ItemClick += (_, e) => {
             var entry = tiles[e.Position];
             if (!picked.Remove(entry)) picked.Add(entry);
-            shown = "";
-            refresh?.Invoke();
+            Picked();
         };
         refresh = () => {
-            int pages = Thumbs.Pages, loaded = Thumbs.Loaded, total = Thumbs.Order?.Count ?? 0;
-            label.Text = pages == 0 ? (Work.Feeding ? "Reading files…" : "No previews") : $"{Thumbs.Page + 1} / {pages}";
+            var order = Thumbs.Order;
+            int loaded = Thumbs.Loaded, total = order?.Count ?? 0;
+            label.Text = total == 0 ? (Work.Feeding ? "Reading files…" : "No previews") : $"{total:N0} photos";
             get.Text = picked.Count > 0 ? $"Download ({picked.Count})" : "Download selected";
             Look.Enable(get, picked.Count > 0 && !Work.Running);
-            Look.Enable(previous, Thumbs.Page > 0);
-            Look.Enable(next, Thumbs.Page + 1 < pages);
             summary.Text = Thumbs.Error is { } error ? $"Previews stopped: {error}"
                 : total > 0 && loaded < total ? $"Loading previews {loaded:N0} of {total:N0}"
                 : Work.Running ? "Previews resume after the camera is free."
                 : total > 0 ? $"{total:N0} previews" : "";
-            var entries = Thumbs.PageEntries();
-            // Rebuild tiles only when something on this page changed.
-            var key = $"{Thumbs.Page}/{entries.Length}/{entries.Count(e => Thumbs.TryGet(e, out _))}/{picked.Count}";
-            if (key == shown) return;
-            shown = key;
-            tiles.Items = entries;
+            // Rebind visible tiles only when the list or the received thumbnails changed.
+            if (!ReferenceEquals(order, tiles.Items)) { tiles.Items = order ?? []; shownLoaded = loaded; }
+            else if (loaded != shownLoaded) { shownLoaded = loaded; tiles.NotifyDataSetChanged(); }
         };
         return page;
     }
 
+    /// <summary>Grid tiles reused as the user scrolls; decoded images are kept for the most recent tiles only.</summary>
     sealed class TileAdapter(Context context, HashSet<Entry> picked) : BaseAdapter<Entry>
     {
-        Entry[] items = [];
+        const int Keep = 120;
+        IReadOnlyList<Entry> items = [];
         readonly Dictionary<Entry, Bitmap?> decoded = [];
-        public Entry[] Items
+        readonly Queue<Entry> age = new();
+        static readonly Color Edge = Color.ParseColor("#5A6470"), Fill = Color.ParseColor("#1B2026");
+
+        public IReadOnlyList<Entry> Items
         {
-            set {
-                // Keep decoded images for the page on screen only.
-                foreach (var old in decoded.Keys.Except(value).ToArray()) decoded.Remove(old);
-                items = value;
-                NotifyDataSetChanged();
-            }
+            get => items;
+            set { items = value; decoded.Clear(); age.Clear(); NotifyDataSetChanged(); }
         }
-        public override int Count => items.Length;
+        public override int Count => items.Count;
         public override Entry this[int position] => items[position];
         public override long GetItemId(int position) => position;
+        public override bool HasStableIds => true;
 
-        public override View GetView(int position, View? convertView, ViewGroup? parent)
+        Bitmap? Decode(Entry entry, byte[] jpeg)
         {
-            var entry = items[position];
-            bool on = picked.Contains(entry);
+            if (decoded.TryGetValue(entry, out var image)) return image;
+            image = BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length);
+            decoded[entry] = image;
+            age.Enqueue(entry);
+            while (age.Count > Keep) decoded.Remove(age.Dequeue());
+            return image;
+        }
+
+        sealed class Holder : Java.Lang.Object
+        {
+            public required LinearLayout Tile;
+            public required TextView Box, Marks, Name, None;
+            public required ImageView Picture;
+            public required ProgressBar Spinner;
+        }
+
+        Holder Create()
+        {
             var tile = Look.Column(context).Pad(6, 6, 6, 6);
-            tile.Background = new ChamferDrawable(context, Color.ParseColor("#1B2026"), on ? Look.Amber : Color.ParseColor("#5A6470"));
             var top = Look.Row(context);
-            top.AddView(Look.Text(context, on ? "☑" : "☐", 16, on ? Look.Amber : Look.Fore), Look.Weight());
-            top.AddView(Look.Hazard(context, 3, on ? Look.Amber : Look.Dim));
+            var box = Look.Text(context, "☐", 16, Look.Fore);
+            top.AddView(box, Look.Weight());
+            var marks = Look.Hazard(context, 3, Look.Dim);
+            top.AddView(marks);
             tile.AddView(top);
             var frame = new FrameLayout(context);
             frame.SetBackgroundColor(Look.Page);
             tile.AddView(frame, new LinearLayout.LayoutParams(-1, context.Dp(70)));
-            if (!Thumbs.TryGet(entry, out var jpeg)) {
-                var spinner = new ProgressBar(context) { Indeterminate = true };
-                spinner.IndeterminateTintList = Android.Content.Res.ColorStateList.ValueOf(Look.Amber);
-                frame.AddView(spinner, new FrameLayout.LayoutParams(context.Dp(26), context.Dp(26), GravityFlags.Center));
-            } else if (jpeg != null && (decoded.TryGetValue(entry, out var image) ? image : decoded[entry] = BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length)) is { } bitmap) {
-                var picture = new ImageView(context);
-                picture.SetImageBitmap(bitmap);
-                picture.SetScaleType(ImageView.ScaleType.CenterCrop);
-                frame.AddView(picture, new FrameLayout.LayoutParams(-1, -1));
-            } else {
-                var none = Look.Text(context, "No preview", 11, Look.Muted);
-                none.Gravity = GravityFlags.Center;
-                frame.AddView(none, new FrameLayout.LayoutParams(-1, -1));
-            }
-            var name = Look.Text(context, entry.Name, 11, on ? Look.AmberText : Look.Fore);
+            var picture = new ImageView(context);
+            picture.SetScaleType(ImageView.ScaleType.CenterCrop);
+            frame.AddView(picture, new FrameLayout.LayoutParams(-1, -1));
+            var spinner = new ProgressBar(context) { Indeterminate = true };
+            spinner.IndeterminateTintList = Android.Content.Res.ColorStateList.ValueOf(Look.Amber);
+            frame.AddView(spinner, new FrameLayout.LayoutParams(context.Dp(26), context.Dp(26), GravityFlags.Center));
+            var none = Look.Text(context, "No preview", 11, Look.Muted);
+            none.Gravity = GravityFlags.Center;
+            frame.AddView(none, new FrameLayout.LayoutParams(-1, -1));
+            var name = Look.Text(context, "", 11, Look.Fore);
             name.Gravity = GravityFlags.Center;
             name.SetSingleLine();
             tile.AddView(name.Margins(0, 4, 0, 0));
-            return tile;
+            var holder = new Holder { Tile = tile, Box = box, Marks = marks, Name = name, None = none, Picture = picture, Spinner = spinner };
+            tile.Tag = holder;
+            return holder;
+        }
+
+        public override View GetView(int position, View? convertView, ViewGroup? parent)
+        {
+            var holder = convertView?.Tag as Holder ?? Create();
+            var entry = items[position];
+            bool on = picked.Contains(entry);
+            holder.Tile.Background = new ChamferDrawable(context, Fill, on ? Look.Amber : Edge);
+            holder.Box.Text = on ? "☑" : "☐";
+            holder.Box.SetTextColor(on ? Look.Amber : Look.Fore);
+            holder.Marks.SetTextColor(on ? Look.Amber : Look.Dim);
+            holder.Name.Text = entry.Name;
+            holder.Name.SetTextColor(on ? Look.AmberText : Look.Fore);
+            bool arrived = Thumbs.TryGet(entry, out var jpeg);
+            var image = arrived && jpeg != null ? Decode(entry, jpeg) : null;
+            holder.Picture.SetImageBitmap(image);
+            holder.Picture.Visibility = image != null ? ViewStates.Visible : ViewStates.Gone;
+            holder.Spinner.Visibility = arrived ? ViewStates.Gone : ViewStates.Visible;
+            holder.None.Visibility = arrived && image == null ? ViewStates.Visible : ViewStates.Gone;
+            return holder.Tile;
         }
     }
 

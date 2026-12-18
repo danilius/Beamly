@@ -1,37 +1,31 @@
 namespace Beamly.Phone;
 
 /// <summary>
-/// Every camera thumbnail received so far, kept as JPEG bytes (small) and decoded only for the page on screen.
-/// The background feed asks <see cref="Next"/> which file to fetch, so the page being viewed always comes first.
+/// Every camera thumbnail received so far, kept as JPEG bytes (small) and decoded only for tiles on screen.
+/// The background feed asks <see cref="Next"/> which file to fetch, starting from the first tile on screen.
 /// </summary>
 static class Thumbs
 {
-    public const int PageSize = 12;
     static readonly object gate = new();
     static readonly Dictionary<Entry, byte[]?> images = [];
     static List<Entry>? order;
-    static int page;
+    static int focus;
 
     /// <summary>Set once thumbnails are wanted (a scan ran or the Thumbs tab was opened).</summary>
     public static bool Wanted;
     public static string? Error;
 
     public static List<Entry>? Order { get { lock (gate) return order; } }
-    public static int Page { get { lock (gate) return page; } set { lock (gate) page = Math.Max(0, value); } }
-    public static int Pages { get { lock (gate) return order == null ? 0 : (order.Count + PageSize - 1) / PageSize; } }
+    /// <summary>Index of the first tile on screen.</summary>
+    public static int Focus { get { lock (gate) return focus; } set { lock (gate) focus = Math.Max(0, value); } }
     public static int Loaded { get { lock (gate) return images.Count; } }
     public static bool Complete { get { lock (gate) return order != null && images.Count >= order.Count; } }
 
     public static bool TryGet(Entry entry, out byte[]? jpeg) { lock (gate) return images.TryGetValue(entry, out jpeg); }
 
-    public static Entry[] PageEntries()
-    {
-        lock (gate) return order == null ? [] : order.Skip(page * PageSize).Take(PageSize).ToArray();
-    }
-
     public static void Reset(List<Entry>? files)
     {
-        lock (gate) { images.Clear(); order = files; page = 0; Error = null; }
+        lock (gate) { images.Clear(); order = files; focus = 0; Error = null; }
     }
 
     /// <summary>After a scan: keep what was received if the card is unchanged, otherwise start again.</summary>
@@ -49,7 +43,7 @@ static class Thumbs
     {
         lock (gate) {
             if (order == null) return null;
-            int start = Math.Min(page * PageSize, order.Count);
+            int start = Math.Min(focus, order.Count);
             for (int i = start; i < order.Count; i++) if (!images.ContainsKey(order[i])) return order[i];
             for (int i = 0; i < start; i++) if (!images.ContainsKey(order[i])) return order[i];
             return null;
