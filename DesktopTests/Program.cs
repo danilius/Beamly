@@ -76,25 +76,86 @@ class SmokeTest
             var config = Path.Combine(temp.FullName,"desktop.txt");
             File.WriteAllLines(config,["192.168.1.68",temp.FullName]);
             File.WriteAllText(Path.Combine(temp.FullName,"camera-id.txt"),known.ToString());
-            window = new MainWindow(temp.FullName, (_,_)=>throw new Exception("Discovery opened a camera session"),
+            var id = Inventory.Identity(temp.FullName);
+            var simulator = new CameraSimulator(listener,id);
+            var encoder = new JpegBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1,1,96,96,
+                System.Windows.Media.PixelFormats.Gray8,null,new byte[] { 127 },1)));
+            using var image = new MemoryStream();
+            encoder.Save(image);
+            using var pageTwo = new ManualResetEventSlim();
+            using var releaseFirst = new ManualResetEventSlim();
+            using var releaseRest = new ManualResetEventSlim();
+            var initial = simulator.Simulate(cameraInfo:true,thumbnail:image.ToArray(),beforePreview:handle => {
+                if (handle == 5) {
+                    pageTwo.Set();
+                    releaseFirst.Wait(TimeSpan.FromSeconds(8));
+                }
+                if (handle == 4) releaseRest.Wait(TimeSpan.FromSeconds(8));
+            });
+            int sessions = 0;
+            window = new MainWindow(temp.FullName, (address,guid) => {
+                Interlocked.Increment(ref sessions);
+                if (address != "192.168.1.70" && address != "192.168.1.72") throw new Exception("Wrong camera");
+                return new Camera("127.0.0.1",guid,((IPEndPoint)listener.LocalEndpoint).Port);
+            },
                 (_,_,_) => Task.FromResult<FoundCamera[]>([
                     new("192.168.1.68",Guid.NewGuid(),"Canon EOS 80D","M-SEARCH"),
                     new("192.168.1.70",known,"Canon EOS 80D","Announcement")
                 ]));
             window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
             WaitUntil(()=>File.ReadAllLines(config)[0]=="192.168.1.70");
+            WaitUntil(()=>pageTwo.IsSet);
+            Click("BodyShortcut");
+            var cachedTab = (RadioButton)window.FindName("ThumbTab");
+            cachedTab.IsChecked = true;
+            cachedTab.RaiseEvent(new RoutedEventArgs(RadioButton.ClickEvent));
+            var cached = (Panel)window.FindName("Tiles");
+            if (sessions != 1 || ((TextBlock)window.FindName("BodyModel")).Text != "EOS 80D" ||
+                cached.Children.Count != 12 || ((CheckBox)cached.Children[0]).Tag is not BitmapSource ||
+                !((Button)window.FindName("DownloadButton")).IsEnabled) throw new Exception("Automatic previews missing");
+            Click("Next");
+            if (cached.Children.Count != 3 || (string)((CheckBox)cached.Children[0]).Content != "IMG_0005.JPG")
+                throw new Exception("Next must immediately display the second page while previews are pending");
+            var firstOnPage = (CheckBox)cached.Children[0];
+            firstOnPage.ApplyTemplate();
+            var displayed = (Image)firstOnPage.Template.FindName("PreviewImage",firstOnPage);
+            releaseFirst.Set();
+            WaitUntil(()=>displayed.Source is BitmapSource);
+            releaseRest.Set();
+            WaitUntil(()=>initial.IsCompleted && ((TextBlock)window.FindName("Link")).Text.Contains("Session complete"));
+            initial.GetAwaiter().GetResult();
+            if (cached.Children[0] != firstOnPage || ((CheckBox)cached.Children[2]).Tag is not BitmapSource)
+                throw new Exception("Page two did not finish loading in place");
+            Console.WriteLine("Passed single-click Next with delayed and unsupported previews.");
+            Click("DetailsButton");
             Click("SettingsButton");
             Click("DiscoverButton");
             WaitUntil(()=>((Button)window.FindName("DiscoverButton")).IsEnabled);
             if (((ComboBox)window.FindName("Choices")).Items.Count != 2) throw new Exception("Expected two cameras");
             Preview("discovery");
             ((TextBox)window.FindName("Host")).Text = "192.168.1.72";
+            using var paused = new ManualResetEventSlim();
+            var pending = simulator.Simulate(cameraInfo:true,pauseScan:paused.Set);
             Click("SaveAddress");
+            WaitUntil(()=>paused.IsSet);
+            if (!((Button)window.FindName("InfoButton")).IsEnabled || cached.Children.Count != 0)
+                throw new Exception("Switching cameras should clear previews and leave Info available");
+            async Task Resume()
+            {
+                await pending;
+                await simulator.Simulate();
+                await simulator.Simulate(thumbnail:image.ToArray());
+            }
+            var resumed = Resume();
+            Click("InfoButton");
+            WaitUntil(()=>resumed.IsCompleted && cached.Children.Count == 3);
+            resumed.GetAwaiter().GetResult();
+            Console.WriteLine("Passed automatic camera info, preview cache, Info interruption and preview resume.");
             if (File.ReadAllLines(config)[0] != "192.168.1.72") throw new Exception("Manual IP not saved");
             window.Close();
             Console.WriteLine("Passed automatic IP change, multiple cameras and manual override.");
-            var id = Inventory.Identity(temp.FullName);
-            var simulator = new CameraSimulator(listener,id);
+
             var archive = temp.CreateSubdirectory("archive").FullName;
             byte[] payload = new byte[2000000];
             File.WriteAllBytes(Path.Combine(archive,"MVI_0002.MOV"),new byte[100]);
@@ -138,6 +199,14 @@ class SmokeTest
                 ((StackPanel)window.FindName("PowerReadings")).Children.Count != 7)
                 throw new Exception("Camera information missing");
             Console.WriteLine("Passed camera information test without scanning images.");
+            Run("RefreshCamera",simulator.Simulate(eosInfo:true),"Ready to scan");
+            Preview("camera-full");
+            var cameraPanel = (DockPanel)window.FindName("CameraPanel");
+            var readings = (StackPanel)window.FindName("BodyReadings");
+            var last = (DockPanel)readings.Children[readings.Children.Count - 1];
+            var bottom = last.TranslatePoint(new Point(0,last.ActualHeight),cameraPanel).Y;
+            if (readings.Children.Count != 7 || last.ActualHeight <= 0 || bottom > cameraPanel.ActualHeight)
+                throw new Exception("Full camera readings must fit without scrolling.");
             using var pauseScan = new ManualResetEventSlim();
             Run("InfoButton", simulator.Simulate(pauseScan:pauseScan.Set), "Cancelled",pauseScan);
             Click("DetailsButton");

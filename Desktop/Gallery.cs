@@ -12,6 +12,7 @@ public partial class MainWindow
     int pageIndex;
     List<Entry>? galleryEntries;
     readonly Dictionary<Entry, BitmapSource?> previews = [];
+    readonly Dictionary<Entry, CheckBox> visibleTiles = [];
     readonly HashSet<Entry> chosen = [];
 
     void ClearGallery()
@@ -19,6 +20,7 @@ public partial class MainWindow
         galleryEntries = null;
         pageIndex = 0;
         previews.Clear();
+        visibleTiles.Clear();
         chosen.Clear();
         Tiles.Children.Clear();
         UpdateTools();
@@ -36,6 +38,7 @@ public partial class MainWindow
 
     async void RefreshGallery(object sender, RoutedEventArgs e)
     {
+        background?.Cancel();
         ClearGallery();
         await LoadPage(0);
     }
@@ -68,15 +71,36 @@ public partial class MainWindow
         }
     }
 
+    bool PageReady(int page) => galleryEntries != null &&
+        galleryEntries.Skip(page * PageSize).Take(PageSize).All(previews.ContainsKey);
+
+    void CachePreview(Entry entry, BitmapSource? image)
+    {
+        previews[entry] = image;
+        // A response may belong to a page the user has already left.
+        if (!visibleTiles.TryGetValue(entry, out var tile)) return;
+        tile.Tag = image;
+        tile.DataContext = "No preview";
+    }
+
+    void PausePreviews()
+    {
+        foreach (var (item,tile) in visibleTiles)
+            if (!previews.ContainsKey(item)) tile.DataContext = "Preview paused";
+    }
+
     void RenderPage(int page)
     {
         pageIndex = page;
+        visibleTiles.Clear();
         Tiles.Children.Clear();
         Gallery.ScrollToTop();
         foreach (var item in galleryEntries!.Skip(page * PageSize).Take(PageSize)) {
+            bool received = previews.TryGetValue(item,out var image);
             var tile = new CheckBox {
                 Style = (Style)FindResource("Armour"),
-                Content = item.Name, Tag = previews[item], IsChecked = chosen.Contains(item),
+                Content = item.Name, Tag = image, IsChecked = chosen.Contains(item),
+                DataContext = received ? "No preview" : "Loading…",
                 ToolTip = $"{item.Name}   •   {item.DateFolder}   •   {item.Size:N0} bytes"
             };
             tile.Click += (_,_) => {
@@ -84,6 +108,7 @@ public partial class MainWindow
                 else chosen.Remove(item);
                 UpdateTools();
             };
+            visibleTiles[item] = tile;
             Tiles.Children.Add(tile);
         }
         UpdateTools();
@@ -92,10 +117,11 @@ public partial class MainWindow
     async Task LoadPage(int page)
     {
         if (running || page < 0) return;
-        if (galleryEntries != null && galleryEntries.Skip(page * PageSize).Take(PageSize).All(previews.ContainsKey)) {
+        if (galleryEntries != null) {
             RenderPage(page);
-            return;
+            if (PageReady(page)) return;
         }
+        if (LoadingBackground) return;
         using var cts = new CancellationTokenSource();
         var token = cts.Token;
         BeginOperation(cts, true);
@@ -107,14 +133,17 @@ public partial class MainWindow
         try {
             await ResolveAddress(token);
             int loaded = 0;
-            var images = new Dictionary<Entry, BitmapSource?>();
+            bool unavailable = false;
             var inventory = await Task.Run(() => {
                 var camera = createCamera(host, Inventory.Identity(Settings));
                 return camera.Thumbnails(galleryEntries, page, PageSize, (entry, bytes) => {
                     token.ThrowIfCancellationRequested();
-                    images[entry] = Decode(bytes);
+                    var image = Decode(bytes);
+                    unavailable |= image == null;
                     Dispatcher.Invoke(() => {
-                        if (!token.IsCancellationRequested) Status.Text = $"Preview {++loaded}   /   {entry.Name}";
+                        token.ThrowIfCancellationRequested();
+                        CachePreview(entry,image);
+                        Status.Text = $"Preview {++loaded}   /   {entry.Name}";
                     });
                 }, token, message => Dispatcher.Invoke(() => {
                     if (!token.IsCancellationRequested) Status.Text = message;
@@ -122,21 +151,23 @@ public partial class MainWindow
             });
             token.ThrowIfCancellationRequested();
             galleryEntries = inventory;
-            foreach (var pair in images) previews[pair.Key] = pair.Value;
-            RenderPage(page);
+            if (visibleTiles.Count == 0) RenderPage(page);
             Headline.Text = $"{inventory.Count:N0} files on camera";
-            Status.Text = images.Values.Any(x => x == null) ? "Some previews unavailable. You can still select those files." :
+            Status.Text = unavailable ? "Some previews unavailable. You can still select those files." :
                 "Tick images across pages, then choose Download selected.";
             ShowLink("Session complete");
             Lamp.Fill = Brushes.LightGreen;
         } catch (Exception ex) {
+            PausePreviews();
             verifiedAt = default;
             Headline.Text = token.IsCancellationRequested ? "Cancelled" : "Preview unavailable";
             Status.Text = token.IsCancellationRequested ? "Preview loading stopped. No photos saved." : ex.GetBaseException().Message;
             ShowLink("Standby");
             Lamp.Fill = Brushes.LightSlateGray;
             UpdateTools();
+            return;
         } finally { EndOperation(); }
+        StartBackground();
     }
 }
 

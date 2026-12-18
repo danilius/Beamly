@@ -38,7 +38,8 @@ sealed class CameraSimulator(TcpListener server, Guid id)
 
     public Task Simulate(byte[]? payload = null, bool interrupt = false, bool batch = false, bool badHash = false,
         Action? pauseScan = null, Action? pauseTransfer = null, bool retry = false, byte[]? thumbnail = null,
-        bool cameraInfo = false, bool eosInfo = false, int? battery = null, bool declined = false, bool setClock = false) => Task.Run(() => {
+        bool cameraInfo = false, bool eosInfo = false, int? battery = null, bool declined = false, bool setClock = false,
+        Action<uint>? beforePreview = null) => Task.Run(() => {
         using var command = server.AcceptTcpClient();
         var r = new BinaryReader(command.GetStream());
         var w = new BinaryWriter(command.GetStream());
@@ -111,8 +112,7 @@ sealed class CameraSimulator(TcpListener server, Guid id)
                 ..BitConverter.GetBytes(24000000000UL),255,255,255,255,..Text("SD"),0]);
             Reply(0x1015,[72]);
             Reply(0x1015,Text("20261217T194000"));
-            Reply(0x1003);
-            return;
+            if (thumbnail == null && pauseScan == null) { Reply(0x1003); return; }
         }
         void WaitForCancel(Action signal)
         {
@@ -131,18 +131,22 @@ sealed class CameraSimulator(TcpListener server, Guid id)
                   ..Encoding.Unicode.GetBytes("20261202T101112\0")],
             3 => ObjectInfo("IMG_0001.JPG", 0x3801, 42),
             4 => ObjectInfo("MVI_0002.MOV", 0x3000, 100),
+            > 4 => ObjectInfo($"IMG_{handle:0000}.JPG", 0x3801, 42),
             _ => ObjectInfo("DCIM", 0x3001, 0)
         };
-        if (thumbnail == null) {
+        if (thumbnail == null || cameraInfo) {
             Reply(0x1004, [1,0,0,0,1,0,1,0]);
-            Reply(0x1007, [4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0]);
-            for (uint handle=1; handle<=4; handle++) Reply(0x1008,Info(handle));
+            int count = beforePreview == null ? 4 : 16;
+            Reply(0x1007, [..BitConverter.GetBytes(count), ..Enumerable.Range(1,count).SelectMany(i=>BitConverter.GetBytes(i))]);
+            for (uint handle=1; handle<=count; handle++) Reply(0x1008,Info(handle));
         }
         if (thumbnail != null) {
-            foreach (var handle in new uint[] {2,4,3}) {
-                Reply(0x1008,Info(handle));
+            uint[] handles = beforePreview == null ? [2,4,3] : [2, ..Enumerable.Range(3,14).Reverse().Select(i=>(uint)i)];
+            foreach (var handle in handles) {
+                if (!cameraInfo) Reply(0x1008,Info(handle));
                 var request = Read(r,6);
                 Check(BitConverter.ToUInt16(request,4) == 0x100A && BitConverter.ToUInt32(request,10) == handle);
+                beforePreview?.Invoke(handle);
                 var tid = BitConverter.GetBytes(tx++);
                 if (handle == 4) Packet(w,7,[10,32,..tid]);
                 else {
