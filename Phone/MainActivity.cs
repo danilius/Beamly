@@ -10,6 +10,7 @@ using Beamly.Phone;
 using Color = Android.Graphics.Color;
 using CameraResult = Beamly.Result;
 
+[assembly: Application(Label = "Beamly")]
 [assembly: UsesPermission(Android.Manifest.Permission.Internet)]
 [assembly: UsesPermission(Android.Manifest.Permission.AccessNetworkState)]
 [assembly: UsesPermission(Android.Manifest.Permission.ChangeNetworkState)]
@@ -65,6 +66,7 @@ public class MainActivity : Activity
         content = new FrameLayout(this);
         root.AddView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         SetContentView(root);
+        // Android 13+ routes back through callbacks (TrackBack); from Android 16 OnBackPressed is no longer called.
         Show(Screen.Main);
         AskPermissions();
         _ = Discover();
@@ -84,6 +86,22 @@ public class MainActivity : Activity
     }
 
     void Changed() => RunOnUiThread(Refresh);
+
+    sealed class Back(Action go) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => go();
+    }
+
+    Back? backHandler;
+    Back backCallback => backHandler ??= new Back(() => Show(Screen.Main));
+
+    // Only intercept back away from the main screen, so back on the main screen leaves the app as usual.
+    void TrackBack(bool sub)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33)) return;
+        OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(backCallback);
+        if (sub) OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, backCallback);
+    }
 
 #pragma warning disable CA1422, CS0672
     public override void OnBackPressed()
@@ -130,12 +148,12 @@ public class MainActivity : Activity
         title = Look.Text(this, "BEAMLY", 18, Look.Bright, heading: true);
         title.LetterSpacing = .06f;
         row.AddView(title);
-        row.AddView(new View(this), Look.Weight());
+        row.AddView(Look.Spacer(this));
         lamp = Look.Text(this, "●", 11, Look.Idle);
         row.AddView(lamp);
         link = Look.Text(this, "", 12);
         link.SetSingleLine();
-        row.AddView(link.Margins(5, 0, 8, 0));
+        row.AddView(link.Margins(5, 0, 8, 0, wrap: true));
         var gear = Look.Text(this, "⚙", 20, Look.Fore);
         gear.Click += (_, _) => Show(screen == Screen.Settings ? Screen.Main : Screen.Settings);
         row.AddView(gear);
@@ -173,6 +191,7 @@ public class MainActivity : Activity
         content.RemoveAllViews();
         refresh = null;
         bool main = next == Screen.Main;
+        TrackBack(!main);
         logo.Visibility = main ? ViewStates.Visible : ViewStates.Gone;
         back.Visibility = main ? ViewStates.Gone : ViewStates.Visible;
         title.Text = next switch {
@@ -240,7 +259,7 @@ public class MainActivity : Activity
         var place = Look.Row(this);
         place.SetGravity(GravityFlags.CenterVertical);
         place.AddView(new Folder(this), new LinearLayout.LayoutParams(this.Dp(26), this.Dp(22)));
-        destination = Look.Text(this, "", 16, Look.Bright);
+        destination = Look.Text(this, "", 14, Look.Bright);
         destination.SetSingleLine();
         destination.Ellipsize = Android.Text.TextUtils.TruncateAt.Start;
         place.AddView(destination.Margins(10, 0, 8, 0));
@@ -316,13 +335,13 @@ public class MainActivity : Activity
         if (Work.NotSafe.Length > 0) filters.Add(unsafeLabel);
         filters.AddRange(Work.Rows.Select(r => r.Status).Distinct());
         var filter = new Spinner(this) { Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, filters) };
-        filter.SetBackgroundColor(Color.ParseColor("#E9ECEF"));
+        filter.Background = new ChamferDrawable(this, Look.Steel, Color.ParseColor("#6B7682"), 0);
         tools.AddView(filter, Look.Weight(1, this.Dp(36)));
         var reviewButton = Look.Secondary(this, $"Needs review ({Work.Rows.Count(r => r.NeedsReview)})", 12, Color.ParseColor("#8A6A44")).Pad(8, 4, 8, 4);
         reviewButton.SetTextColor(Color.ParseColor("#FFB052"));
         reviewButton.Visibility = Work.Rows.Any(r => r.NeedsReview) ? ViewStates.Visible : ViewStates.Gone;
         reviewButton.Click += (_, _) => filter.SetSelection(filters.IndexOf(review));
-        tools.AddView(reviewButton.Margins(6, 0, 0, 0));
+        tools.AddView(reviewButton.Margins(6, 0, 0, 0, wrap: true));
         page.AddView(tools);
 
         var header = Look.Row(this).Pad(8, 6, 8, 6);
@@ -454,13 +473,13 @@ public class MainActivity : Activity
         tools.AddView(reload);
         var previous = Look.Text(this, "«", 22, Look.Amber, heading: true);
         previous.Click += (_, _) => { if (!Work.Running && pageIndex > 0) _ = LoadPage(pageIndex - 1); };
-        tools.AddView(previous.Margins(16, 0, 8, 0));
+        tools.AddView(previous.Margins(16, 0, 8, 0, wrap: true));
         var label = Look.Text(this, "", 14);
         tools.AddView(label);
         var next = Look.Text(this, "»", 22, Look.Amber, heading: true);
         next.Click += (_, _) => { if (!Work.Running && order != null && (pageIndex + 1) * PageSize < order.Count) _ = LoadPage(pageIndex + 1); };
-        tools.AddView(next.Margins(8, 0, 0, 0));
-        tools.AddView(new View(this), Look.Weight());
+        tools.AddView(next.Margins(8, 0, 0, 0, wrap: true));
+        tools.AddView(Look.Spacer(this));
         var clear = Look.Text(this, "Clear", 14);
         clear.Click += (_, _) => { picked.Clear(); refresh?.Invoke(); };
         tools.AddView(clear);

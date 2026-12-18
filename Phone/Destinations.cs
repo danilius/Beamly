@@ -179,7 +179,7 @@ sealed class GalleryArchive(Context context) : IPhoneArchive
     static bool Modern => OperatingSystem.IsAndroidVersionAtLeast(29);
     readonly ContentResolver resolver = context.ContentResolver!;
 
-    public string Label => "Gallery · " + Base;
+    public string Label => "Phone gallery";
     public string Describe(string folder, string name) => "gallery:" + Content.Relative(folder, name);
     public string Key(Entry archived) => "gallery:" + archived.Path;
 

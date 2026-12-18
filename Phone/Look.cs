@@ -46,7 +46,6 @@ static class Look
     public static TextView Hazard(Context c, int marks = 3, Color? color = null)
     {
         var view = Text(c, new string('/', marks), 13, color ?? Amber, heading: true);
-        view.LetterSpacing = -.1f;
         return view;
     }
 
@@ -101,6 +100,9 @@ static class Look
 
     public static LinearLayout.LayoutParams Weight(float weight = 1, int height = -2) => new(0, height, weight);
 
+    /// <summary>Empty view that pushes the rest of a row to the right. A plain View set to wrap_content takes the full height.</summary>
+    public static View Spacer(Context c) => new(c) { LayoutParameters = new LinearLayout.LayoutParams(0, 0, 1) };
+
     public static T Pad<T>(this T view, int l, int t, int r, int b) where T : View
     {
         var d = view.Context!;
@@ -108,10 +110,11 @@ static class Look
         return view;
     }
 
-    public static T Margins<T>(this T view, int l, int t, int r, int b) where T : View
+    /// <summary>Sets margins; a view without layout yet fills the width, or wraps its content inside a row (wrap).</summary>
+    public static T Margins<T>(this T view, int l, int t, int r, int b, bool wrap = false) where T : View
     {
         var d = view.Context!;
-        var layout = view.LayoutParameters as ViewGroup.MarginLayoutParams ?? new LinearLayout.LayoutParams(-1, -2);
+        var layout = view.LayoutParameters as ViewGroup.MarginLayoutParams ?? new LinearLayout.LayoutParams(wrap ? -2 : -1, -2);
         layout.SetMargins(d.Dp(l), d.Dp(t), d.Dp(r), d.Dp(b));
         view.LayoutParameters = layout;
         return view;
@@ -188,16 +191,16 @@ sealed class ChamferDrawable(Context context, Color fill, Color edge, float cutD
 sealed class SlantTab : TextView
 {
     bool selected;
-    readonly Paint fill = new(PaintFlags.AntiAlias);
+    readonly SlantDrawable shape;
 
     public SlantTab(Context context, string label) : base(context)
     {
         Gravity = GravityFlags.Center;
         TextSize = 13;
         SetTypeface(Look.Heading, TypefaceStyle.Normal);
-        this.Pad(6, 8, 12, 8);
+        this.Pad(2, 9, 8, 9);
         SetSingleLine();
-        Ellipsize = TextUtils.TruncateAt.End;
+        Background = shape = new SlantDrawable(context);
         Label = label;
         Selected = false;
     }
@@ -213,18 +216,29 @@ sealed class SlantTab : TextView
         marks.SetSpan(new Android.Text.Style.ForegroundColorSpan(selected ? Look.Amber : Look.Dim), 0, 3, SpanTypes.ExclusiveExclusive);
         SetText(marks, BufferType.Spannable);
         SetTextColor(selected ? Look.AmberText : Color.ParseColor("#C8D1D9"));
-        Invalidate();
+        shape.Fill = selected ? Look.Header : Look.Tab;
+    }
+}
+
+/// <summary>Tab shape: square on the left, slanted on the right.</summary>
+sealed class SlantDrawable(Context context) : Drawable
+{
+    readonly Paint paint = new(PaintFlags.AntiAlias);
+    public Color Fill { set { paint.Color = value; InvalidateSelf(); } }
+
+    public override void Draw(Canvas canvas)
+    {
+        var b = Bounds;
+        float slant = context.Dp(10);
+        using var path = new Android.Graphics.Path();
+        path.MoveTo(b.Left, b.Top); path.LineTo(b.Right - slant, b.Top); path.LineTo(b.Right, b.Bottom);
+        path.LineTo(b.Left, b.Bottom); path.Close();
+        canvas.DrawPath(path, paint);
     }
 
-    protected override void OnDraw(Canvas canvas)
-    {
-        fill.Color = selected ? Look.Header : Look.Tab;
-        using var path = new Android.Graphics.Path();
-        float slant = Context!.Dp(10);
-        path.MoveTo(0, 0); path.LineTo(Width - slant, 0); path.LineTo(Width, Height); path.LineTo(0, Height); path.Close();
-        canvas.DrawPath(path, fill);
-        base.OnDraw(canvas);
-    }
+    public override void SetAlpha(int alpha) { }
+    public override void SetColorFilter(ColorFilter? filter) { }
+    public override int Opacity => (int)Format.Translucent;
 }
 
 /// <summary>Thin amber bar on grey, used for battery, storage and transfer progress.</summary>
