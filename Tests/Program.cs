@@ -66,6 +66,13 @@ var files = camera.Scan();
 await fake;
 Check(files.Count == 3);
 Check(files[0].Captured == new DateOnly(2026, 12, 2) && files[1].Captured == null);
+foreach (var eos in new[] { false, true }) {
+    fake = simulator.Simulate(cameraInfo: !eos, eosInfo: eos);
+    var body = camera.ReadCameraInfo();
+    await fake;
+    Check(body.Battery == (eos ? 93 : 72) && body.Clock == "20261217T194000" && body.Cards.Count == 1);
+}
+Console.WriteLine("Passed standard and EOS battery and clock readings.");
 var root = Directory.CreateTempSubdirectory();
 try {
     var dated = root.CreateSubdirectory("02_12_2026");

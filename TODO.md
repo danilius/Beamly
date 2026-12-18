@@ -22,6 +22,7 @@
 - [x] Add paged camera thumbnails and selection across pages. Verified the camera thumbnail against IMG_1100.CR2.
 - [x] Add Armour thumbnail frames and a Camera tab with a direct shortcut.
 - [x] Verify device properties and SD card readings on the physical 80D over Wi-Fi. Model, device version, serial and storage returned. Clock and battery values unavailable in this test.
+- [x] Read battery and clock on the physical 80D. It refuses GetDevicePropValue, so battery comes from the 0x5001 descriptor's current value (93%). The clock is EOS property D113 from GetEvent after enabling remote and event modes. D17C holds UTC; the test camera showed local time an hour ahead and about five minutes fast.
 - [x] Discover an EOS 80D over SSDP and verify its device description. Test automatic address changes and the Settings override.
 
 - [x] Industrial Windows interface with rotating wireframe, single-session Download, Info and inline archive editing.

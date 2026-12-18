@@ -34,7 +34,7 @@ sealed class CameraSimulator(TcpListener server, Guid id)
 
     public Task Simulate(byte[]? payload = null, bool interrupt = false, bool batch = false, bool badHash = false,
         Action? pauseScan = null, Action? pauseTransfer = null, bool retry = false, byte[]? thumbnail = null,
-        bool cameraInfo = false) => Task.Run(() => {
+        bool cameraInfo = false, bool eosInfo = false) => Task.Run(() => {
         using var command = server.AcceptTcpClient();
         var r = new BinaryReader(command.GetStream());
         var w = new BinaryWriter(command.GetStream());
@@ -44,7 +44,7 @@ sealed class CameraSimulator(TcpListener server, Guid id)
         Check(BitConverter.ToUInt32(Read(new BinaryReader(events.GetStream()), 3)) == 11);
         Packet(new BinaryWriter(events.GetStream()), 4, []);
         uint tx = 0;
-        void Reply(ushort op, byte[]? data = null, uint handle = 2)
+        void Reply(ushort op, byte[]? data = null, uint handle = 2, ushort code = 0x2001)
         {
             var request = Read(r, 6);
             Check(BitConverter.ToUInt16(request, 4) == op && BitConverter.ToUInt32(request, 6) == tx);
@@ -56,11 +56,28 @@ sealed class CameraSimulator(TcpListener server, Guid id)
                 Packet(w, 10, [..tid, ..data[..split]]);
                 Packet(w, 12, [..tid, ..data[split..]]);
             }
-            Packet(w, 7, [1,32,..tid]);
+            Packet(w, 7, [..BitConverter.GetBytes(code),..tid]);
         }
         Reply(0x1002);
+        static byte[] Text(string value) => [(byte)(value.Length+1), ..Encoding.Unicode.GetBytes(value+"\0")];
+        if (eosInfo) {
+            // Observed 80D behaviour: values refused, battery in its descriptor, clock in EOS events.
+            Reply(0x1001, [100,0, 0,0,0,0, 0,0, 0, 0,0,
+                5,0,0,0, 1,16, 5,16, 20,145, 21,145, 22,145, 0,0,0,0, 1,0,0,0, 1,80,
+                0,0,0,0, 0,0,0,0, ..Text("Canon"),..Text("Canon EOS 80D"),..Text("3-1.1.0"),..Text("TEST")]);
+            Reply(0x1004,[1,0,0,0,1,0,1,0]);
+            Reply(0x1005,[4,0,3,0,0,0,..BitConverter.GetBytes(64000000000UL),
+                ..BitConverter.GetBytes(24000000000UL),255,255,255,255,..Text("SD"),0]);
+            Reply(0x1015,code:0x2005);
+            Reply(0x1014,[1,80, 2,0, 0, 93, 93, 2, 5,0, 100,75,50,25,0]);
+            Reply(0x9114);
+            Reply(0x9115);
+            uint seconds = (uint)(new DateTime(2026,12,17,19,40,0) - DateTime.UnixEpoch).TotalSeconds;
+            Reply(0x9116,[16,0,0,0, 0x89,0xc1,0,0, 0x13,0xd1,0,0, ..BitConverter.GetBytes(seconds), 8,0,0,0, 0,0,0,0]);
+            Reply(0x1003);
+            return;
+        }
         if (cameraInfo) {
-            static byte[] Text(string value) => [(byte)(value.Length+1), ..Encoding.Unicode.GetBytes(value+"\0")];
             Reply(0x1001, [100,0, 0,0,0,0, 0,0, 0, 0,0,
                 2,0,0,0, 1,16, 5,16, 0,0,0,0, 2,0,0,0, 1,80, 17,80,
                 0,0,0,0, 0,0,0,0, ..Text("Canon"),..Text("EOS 80D"),..Text("1.0.2"),..Text("TEST")]);
