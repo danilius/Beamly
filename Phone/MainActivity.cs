@@ -1,113 +1,822 @@
 using Android.App;
-using Result = Android.App.Result;
 using Android.Content;
-using Android.Net;
+using Android.Content.PM;
+using Android.Graphics;
 using Android.OS;
-using Android.Provider;
 using Android.Views;
 using Android.Widget;
 using Beamly;
-using Uri = Android.Net.Uri;
+using Beamly.Phone;
+using Color = Android.Graphics.Color;
+using CameraResult = Beamly.Result;
 
 [assembly: UsesPermission(Android.Manifest.Permission.Internet)]
 [assembly: UsesPermission(Android.Manifest.Permission.AccessNetworkState)]
 [assembly: UsesPermission(Android.Manifest.Permission.ChangeNetworkState)]
+[assembly: UsesPermission(Android.Manifest.Permission.AccessWifiState)]
+[assembly: UsesPermission(Android.Manifest.Permission.ChangeWifiMulticastState)]
+[assembly: UsesPermission(Android.Manifest.Permission.WakeLock)]
+[assembly: UsesPermission(Android.Manifest.Permission.ForegroundService)]
+[assembly: UsesPermission("android.permission.FOREGROUND_SERVICE_DATA_SYNC")]
+[assembly: UsesPermission("android.permission.POST_NOTIFICATIONS")]
+// Gallery: Android 8 and 9 write Pictures/Beamly directly; later versions read existing gallery files to compare.
+[assembly: UsesPermission(Android.Manifest.Permission.WriteExternalStorage, MaxSdkVersion = 28)]
+[assembly: UsesPermission(Android.Manifest.Permission.ReadExternalStorage, MaxSdkVersion = 32)]
+[assembly: UsesPermission("android.permission.READ_MEDIA_IMAGES")]
+[assembly: UsesPermission("android.permission.READ_MEDIA_VIDEO")]
 
-[Activity(Label = "Beamly", MainLauncher = true, Theme = "@android:style/Theme.Material.Light.NoActionBar",
-    ConfigurationChanges = Android.Content.PM.ConfigChanges.Orientation | Android.Content.PM.ConfigChanges.ScreenSize)]
+namespace Beamly.Phone;
+
+enum Screen { Main, Files, Thumbs, Saved, Camera, Settings }
+
+[Activity(Label = "Beamly", MainLauncher = true, Theme = "@android:style/Theme.Material.NoActionBar",
+    LaunchMode = LaunchMode.SingleTop, ScreenOrientation = ScreenOrientation.Portrait,
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize)]
 public class MainActivity : Activity
 {
-    Uri? folder;
-    TextView status = null!;
-    Button choose = null!;
-    Button scan = null!;
-    EditText address = null!;
-    ListView results = null!;
+    const int PickFolder = 1;
+    Screen screen = Screen.Main;
+    FrameLayout content = null!;
+    LinearLayout bar = null!;
+    TextView title = null!, link = null!, lamp = null!, back = null!;
+    View logo = null!;
+    readonly Dictionary<Screen, SlantTab> tabs = [];
+    AlertDialog? question;
+
+    // Main screen.
+    Wireframe camera = null!;
+    TextView destination = null!, headline = null!, amount = null!, status = null!, summary = null!;
+    Meter divider = null!;
+    Button download = null!, info = null!;
+
+    // Other screens: rebuilt when shown, refreshed from Work while visible.
+    Action? refresh;
 
     protected override void OnCreate(Bundle? state)
     {
         base.OnCreate(state);
-        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        int pad = (int)(20 * Resources!.DisplayMetrics!.Density);
-        panel.SetPadding(pad, pad, pad, pad);
-        panel.AddView(new TextView(this) { Text = "Beamly", TextSize = 28 });
-        panel.AddView(new TextView(this) { Text = "Canon EOS 80D  /  Wi-Fi inventory", TextSize = 16 });
-        address = new(this) { Hint = "Camera IP address", Text = GetPreferences(FileCreationMode.Private)!.GetString("host", "") };
-        address.SetSingleLine();
-        panel.AddView(address);
-        choose = new(this) { Text = "Choose archive folder (optional)" };
-        choose.Click += (_, _) => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree)
-            .AddFlags(ActivityFlags.GrantReadUriPermission), 1);
-        panel.AddView(choose);
-        scan = new(this) { Text = "List camera files" };
-        scan.Click += async (_, _) => await Scan();
-        panel.AddView(scan);
-        status = new(this) { Text = "Join your home Wi-Fi or camera hotspot first. Select Connect to smartphone on the camera." };
-        panel.AddView(status);
-        results = new(this);
-        panel.AddView(results, new LinearLayout.LayoutParams(-1, 0, 1));
-        SetContentView(panel);
+        Window!.SetStatusBarColor(Look.Bar);
+        Window.SetNavigationBarColor(Look.Page);
+        var root = Look.Column(this);
+        root.SetBackgroundColor(Look.Page);
+        root.SetOnApplyWindowInsetsListener(new Insets());
+        bar = TitleBar();
+        root.AddView(bar);
+        content = new FrameLayout(this);
+        root.AddView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        SetContentView(root);
+        Show(Screen.Main);
+        AskPermissions();
+        _ = Discover();
     }
 
-    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    protected override void OnResume()
+    {
+        base.OnResume();
+        Work.Changed += Changed;
+        Refresh();
+    }
+
+    protected override void OnPause()
+    {
+        Work.Changed -= Changed;
+        base.OnPause();
+    }
+
+    void Changed() => RunOnUiThread(Refresh);
+
+#pragma warning disable CA1422, CS0672
+    public override void OnBackPressed()
+    {
+        if (screen != Screen.Main) Show(Screen.Main);
+        else base.OnBackPressed();
+    }
+#pragma warning restore CA1422, CS0672
+
+    async Task Discover()
+    {
+        try { await Work.Discover(this, false); }
+        catch (Exception) { /* Manual address still works. */ }
+    }
+
+    void AskPermissions()
+    {
+        if (Build.VERSION.SdkInt < BuildVersionCodes.M) return;
+        var wanted = new List<string>();
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
+            wanted.AddRange(["android.permission.POST_NOTIFICATIONS", "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"]);
+        else if (Build.VERSION.SdkInt >= BuildVersionCodes.Q) wanted.Add(Android.Manifest.Permission.ReadExternalStorage);
+        else wanted.Add(Android.Manifest.Permission.WriteExternalStorage);
+        var missing = wanted.Where(p => CheckSelfPermission(p) != Permission.Granted).ToArray();
+        if (missing.Length > 0) RequestPermissions(missing, 2);
+    }
+
+    // ---------- Title bar and tabs ----------
+
+    LinearLayout TitleBar()
+    {
+        var row = Look.Row(this).Pad(12, 10, 10, 8);
+        row.SetBackgroundColor(Look.Bar);
+        row.SetGravity(GravityFlags.CenterVertical);
+        logo = new Aperture(this) { LayoutParameters = new LinearLayout.LayoutParams(this.Dp(22), this.Dp(22)) };
+        row.AddView(logo);
+        back = Look.Text(this, "‹", 26, Look.Bright, heading: true);
+        back.Click += (_, _) => Show(Screen.Main);
+        back.Visibility = ViewStates.Gone;
+        row.AddView(back);
+        var rule = new View(this);
+        rule.SetBackgroundColor(Color.ParseColor("#4B5660"));
+        row.AddView(rule, new LinearLayout.LayoutParams(this.Dp(1), this.Dp(18)) { LeftMargin = this.Dp(10), RightMargin = this.Dp(10) });
+        title = Look.Text(this, "BEAMLY", 18, Look.Bright, heading: true);
+        title.LetterSpacing = .06f;
+        row.AddView(title);
+        row.AddView(new View(this), Look.Weight());
+        lamp = Look.Text(this, "●", 11, Look.Idle);
+        row.AddView(lamp);
+        link = Look.Text(this, "", 12);
+        link.SetSingleLine();
+        row.AddView(link.Margins(5, 0, 8, 0));
+        var gear = Look.Text(this, "⚙", 20, Look.Fore);
+        gear.Click += (_, _) => Show(screen == Screen.Settings ? Screen.Main : Screen.Settings);
+        row.AddView(gear);
+        return row;
+    }
+
+    LinearLayout Tabs()
+    {
+        var row = Look.Row(this).Pad(10, 0, 10, 0);
+        tabs.Clear();
+        foreach (var (target, label) in new[] { (Screen.Files, "Files"), (Screen.Thumbs, "Thumbs"), (Screen.Saved, "Saved"), (Screen.Camera, "Camera") }) {
+            var tab = new SlantTab(this, label) { Selected = target == screen };
+            tab.Click += (_, _) => Show(target);
+            row.AddView(tab, new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = this.Dp(3) });
+            tabs[target] = tab;
+        }
+        return row;
+    }
+
+    LinearLayout Footer(string text)
+    {
+        var row = Look.Row(this).Pad(12, 8, 12, 10);
+        row.SetGravity(GravityFlags.CenterVertical);
+        summary = Look.Text(this, text, 12, Look.Muted);
+        summary.SetSingleLine();
+        row.AddView(summary, Look.Weight());
+        row.AddView(Look.Hazard(this, 5));
+        return row;
+    }
+
+    void Show(Screen next)
+    {
+        if (Work.Running && next == Screen.Settings) return;
+        screen = next;
+        content.RemoveAllViews();
+        refresh = null;
+        bool main = next == Screen.Main;
+        logo.Visibility = main ? ViewStates.Visible : ViewStates.Gone;
+        back.Visibility = main ? ViewStates.Gone : ViewStates.Visible;
+        title.Text = next switch {
+            Screen.Main => "BEAMLY", Screen.Thumbs => "THUMBNAILS", Screen.Saved => "DOWNLOADED", _ => next.ToString().ToUpperInvariant()
+        };
+        content.AddView(next switch {
+            Screen.Main => MainScreen(),
+            Screen.Files => FilesScreen(),
+            Screen.Thumbs => ThumbsScreen(),
+            Screen.Saved => SavedScreen(),
+            Screen.Camera => CameraScreen(),
+            _ => SettingsScreen()
+        });
+        Refresh();
+        if (next == Screen.Camera && Work.Body == null && !Work.Running) _ = Work.ReadBody(this);
+        if (next == Screen.Thumbs && pages.Count == 0 && !Work.Running) _ = LoadPage(0);
+    }
+
+    void Refresh()
+    {
+        link.Text = $"{Work.CameraName}  /  {Work.Link}";
+        lamp.SetTextColor(Work.Lamp);
+        if (screen == Screen.Main) {
+            camera.Active = Work.Busy;
+            camera.Model = Work.CameraName;
+            destination.Text = Store.Archive(this)?.Label ?? "Choose an archive";
+            headline.Text = Work.Headline;
+            status.Text = Work.Status;
+            amount.Text = Work.Amount;
+            divider.Value = Work.Copying ? Work.Progress : 0;
+            summary.Text = Work.Summary;
+            download.Text = Work.Running ? "✕  Cancel" : "⤓  Download";
+            Look.Enable(info, !Work.Running);
+        }
+        foreach (var tab in tabs.Values) Look.Enable(tab, !Work.Running || tab.Selected || tab == tabs.GetValueOrDefault(Screen.Saved));
+        refresh?.Invoke();
+        if (Work.Question is { } check && question == null) AskBattery(check);
+        if (Work.Question == null && question != null) { question.Dismiss(); question = null; }
+    }
+
+    void AskBattery(BatteryCheck check)
+    {
+        question = new AlertDialog.Builder(this)
+            .SetTitle("Low camera battery")!
+            .SetMessage($"The {Work.CameraName} battery is at {check.Level}%.\n\nCopying {check.Files:N0} " +
+                $"{(check.Files == 1 ? "file" : "files")} ({check.Bytes / 1e6:N0} MB) over Wi-Fi can take a while, and the camera may switch off " +
+                "part-way. Completed files are kept and Download picks up the rest later.")!
+            .SetPositiveButton("Copy anyway", (_, _) => { question = null; Work.Answer(true); })!
+            .SetNegativeButton("Not now", (_, _) => { question = null; Work.Answer(false); })!
+            .SetCancelable(false)!
+            .Show();
+    }
+
+    // ---------- Main ----------
+
+    View MainScreen()
+    {
+        var page = Look.Column(this);
+        page.AddView(Look.Hazard(this).Pad(12, 2, 0, 0));
+        var panel = Look.Column(this).Pad(14, 14, 14, 14);
+        panel.Background = new PanelDrawable(this);
+        camera = new Wireframe(this);
+        panel.AddView(camera, new LinearLayout.LayoutParams(-1, 0, 1));
+        panel.AddView(Look.Caption(this, "Archive destination").Margins(0, 8, 0, 0));
+        var place = Look.Row(this);
+        place.SetGravity(GravityFlags.CenterVertical);
+        place.AddView(new Folder(this), new LinearLayout.LayoutParams(this.Dp(26), this.Dp(22)));
+        destination = Look.Text(this, "", 16, Look.Bright);
+        destination.SetSingleLine();
+        destination.Ellipsize = Android.Text.TextUtils.TruncateAt.Start;
+        place.AddView(destination.Margins(10, 0, 8, 0));
+        destination.LayoutParameters = Look.Weight();
+        ((LinearLayout.LayoutParams)destination.LayoutParameters).LeftMargin = this.Dp(10);
+        var change = Look.Secondary(this, "Change", 13, Color.ParseColor("#6B7682")).Pad(10, 4, 10, 4);
+        change.Click += (_, _) => ChooseDestination();
+        place.AddView(change);
+        panel.AddView(place.Margins(0, 4, 0, 0));
+        panel.AddView(Look.Rule(this, Look.Amber, 2, 80).Margins(0, 8, 0, 0));
+        panel.AddView(Look.Rule(this, Look.Divider, 1));
+        var top = Look.Row(this);
+        top.SetGravity(GravityFlags.Bottom);
+        headline = Look.Text(this, "", 24, Look.Bright, heading: true);
+        top.AddView(headline, Look.Weight());
+        amount = Look.Text(this, "", 18, Look.Amber, heading: true);
+        top.AddView(amount);
+        panel.AddView(top.Margins(0, 8, 0, 0));
+        status = Look.Text(this, "", 12, Color.ParseColor("#C3CCD5"));
+        status.SetMaxLines(2);
+        panel.AddView(status);
+        divider = new Meter(this, 3);
+        panel.AddView(divider.Margins(0, 10, 0, 10));
+        download = Look.Primary(this, "⤓  Download");
+        download.Click += (_, _) => { if (Work.Running) Work.Cancel(); else _ = Work.Scan(this, true); };
+        panel.AddView(download, new LinearLayout.LayoutParams(-1, this.Dp(58)));
+        info = Look.Secondary(this, "ⓘ  Info", 17);
+        info.Click += (_, _) => _ = Work.Scan(this, false);
+        panel.AddView(info.Margins(0, 8, 0, 0));
+        info.LayoutParameters!.Height = this.Dp(52);
+        page.AddView(panel.Margins(10, 4, 10, 0));
+        panel.LayoutParameters = new LinearLayout.LayoutParams(-1, 0, 1) { LeftMargin = this.Dp(10), RightMargin = this.Dp(10), TopMargin = this.Dp(4) };
+        page.AddView(Footer(Work.Summary));
+        page.AddView(Tabs().Pad(10, 0, 10, 12));
+        return page;
+    }
+
+    void ChooseDestination()
+    {
+        if (Work.Running) return;
+        new AlertDialog.Builder(this)
+            .SetTitle("Archive destination")!
+            .SetItems(["Phone gallery (Pictures/Beamly)", "Choose folder…"], (_, e) => {
+                if (e.Which == 0) { Store.SaveDestination(this, true); AskPermissions(); Refresh(); }
+                else StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree).AddFlags(
+                    ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission), PickFolder);
+            })!
+            .Show();
+    }
+
+    protected override void OnActivityResult(int requestCode, Android.App.Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
-        if (requestCode != 1 || resultCode != Result.Ok || data?.Data == null) return;
-        folder = data.Data;
-        choose.Text = DocumentsContract.GetTreeDocumentId(folder);
-        scan.Text = "Scan and compare";
+        if (requestCode != PickFolder || resultCode != Android.App.Result.Ok || data?.Data is not { } tree) return;
+        // Keep write access across restarts.
+        ContentResolver!.TakePersistableUriPermission(tree, ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+        Store.SaveDestination(this, false, tree.ToString());
+        Work.Rows = [];
+        Refresh();
     }
 
-    IEnumerable<Entry> Archive(Uri tree)
+    // ---------- Files ----------
+
+    View FilesScreen()
     {
-        const string name = "_display_name", size = "_size";
-        var pending = new Stack<(string id, string path)>();
-        pending.Push((DocumentsContract.GetTreeDocumentId(tree)!, ""));
-        var seen = new HashSet<string>();
-        while (pending.TryPop(out var dir)) {
-            if (!seen.Add(dir.id)) continue;
-            var children = DocumentsContract.BuildChildDocumentsUriUsingTree(tree, dir.id)!;
-            using var c = ContentResolver!.Query(children, ["document_id", name, size, "mime_type"], null, null, null)
-                ?? throw new IOException("Cannot read archive.");
-            if (c.Extras?.GetBoolean("loading") == true) throw new IOException("Folder still loading. Try again.");
-            while (c.MoveToNext()) {
-                var filename = c.GetString(1)!;
-                var path = dir.path + filename;
-                if (c.GetString(3) == "vnd.android.document/directory") pending.Push((c.GetString(0)!, path + "/"));
-                else yield return new(filename, c.IsNull(2) ? null : c.GetLong(2), path);
-            }
+        var page = Look.Column(this);
+        page.AddView(Tabs().Pad(10, 10, 10, 0));
+        var tools = Look.Row(this).Pad(10, 10, 10, 0);
+        tools.SetGravity(GravityFlags.CenterVertical);
+        const string all = "All files", review = "Needs review", unsafeLabel = "Not safe to format";
+        var filters = new List<string> { all };
+        if (Work.Rows.Any(r => r.NeedsReview)) filters.Add(review);
+        if (Work.NotSafe.Length > 0) filters.Add(unsafeLabel);
+        filters.AddRange(Work.Rows.Select(r => r.Status).Distinct());
+        var filter = new Spinner(this) { Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, filters) };
+        filter.SetBackgroundColor(Color.ParseColor("#E9ECEF"));
+        tools.AddView(filter, Look.Weight(1, this.Dp(36)));
+        var reviewButton = Look.Secondary(this, $"Needs review ({Work.Rows.Count(r => r.NeedsReview)})", 12, Color.ParseColor("#8A6A44")).Pad(8, 4, 8, 4);
+        reviewButton.SetTextColor(Color.ParseColor("#FFB052"));
+        reviewButton.Visibility = Work.Rows.Any(r => r.NeedsReview) ? ViewStates.Visible : ViewStates.Gone;
+        reviewButton.Click += (_, _) => filter.SetSelection(filters.IndexOf(review));
+        tools.AddView(reviewButton.Margins(6, 0, 0, 0));
+        page.AddView(tools);
+
+        var header = Look.Row(this).Pad(8, 6, 8, 6);
+        header.SetBackgroundColor(Look.Header);
+        var left = Look.Text(this, "STATUS / FILE", 11, Look.Bright, heading: true);
+        header.AddView(left, Look.Weight());
+        header.AddView(Look.Text(this, "CAMERA / LOCAL", 11, Look.Bright, heading: true));
+        page.AddView(header.Margins(10, 8, 10, 0));
+        var chosen = new HashSet<CameraResult>();
+        var adapter = new RowAdapter(this, chosen);
+        var list = new ListView(this) { Adapter = adapter, Divider = null, ChoiceMode = ChoiceMode.None };
+        list.SetBackgroundColor(Look.RowA);
+        page.AddView(list, new LinearLayout.LayoutParams(-1, 0, 1) { LeftMargin = this.Dp(10), RightMargin = this.Dp(10) });
+        var empty = Look.Text(this, "Press Info to scan the camera.", 13, Look.Muted);
+        empty.Gravity = GravityFlags.Center;
+        page.AddView(empty.Pad(0, 12, 0, 0));
+
+        var actions = Look.Row(this).Pad(10, 10, 10, 4);
+        var check = Look.Secondary(this, "Safe to format?", 13);
+        check.Click += (_, _) => _ = Work.CheckFormat(this);
+        actions.AddView(check, Look.Weight(1, this.Dp(44)));
+        var save = Look.Secondary(this, "Download selected", 13);
+        save.Click += (_, _) => {
+            if (chosen.Count == 0) { Toast.MakeText(this, "Tap files to select them first.", ToastLength.Short)!.Show(); return; }
+            var files = chosen.Select(r => r.File).ToArray();
+            chosen.Clear();
+            Show(Screen.Main);
+            _ = Work.Scan(this, true, files);
+        };
+        actions.AddView(save, new LinearLayout.LayoutParams(0, this.Dp(44), 1) { LeftMargin = this.Dp(6) });
+        page.AddView(actions);
+        page.AddView(Footer(""));
+
+        void Apply()
+        {
+            var label = filter.SelectedItem?.ToString() ?? all;
+            adapter.Rows = label switch {
+                all => Work.Rows,
+                review => Work.Rows.Where(r => r.NeedsReview).ToArray(),
+                unsafeLabel => Work.NotSafe,
+                _ => Work.Rows.Where(r => r.Status == label).ToArray()
+            };
+            empty.Visibility = Work.Rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
+        }
+        filter.ItemSelected += (_, _) => Apply();
+        list.ItemClick += (_, e) => {
+            var row = adapter[e.Position];
+            if (!chosen.Remove(row)) chosen.Add(row);
+            save.Text = chosen.Count > 0 ? $"Download selected ({chosen.Count})" : "Download selected";
+            adapter.NotifyDataSetChanged();
+        };
+        string? shown = null;
+        refresh = () => {
+            summary.Text = Work.Running || Work.NotSafe.Length > 0 || Work.Headline.Contains("format") ? $"{Work.Headline} / {Work.Status}" : Work.Summary;
+            Look.Enable(check, !Work.Running);
+            Look.Enable(save, !Work.Running);
+            var key = $"{Work.Rows.Length}/{Work.NotSafe.Length}/{Work.RowsArchive}";
+            if (key == shown) return;
+            // New scan or format check: rebuild so the filter list matches the new rows.
+            if (shown != null) { Show(Screen.Files); return; }
+            shown = key;
+            if (Work.NotSafe.Length > 0) filter.SetSelection(filters.IndexOf(unsafeLabel));
+            Apply();
+        };
+        return page;
+    }
+
+    sealed class RowAdapter(Context context, HashSet<CameraResult> chosen) : BaseAdapter<CameraResult>
+    {
+        CameraResult[] rows = [];
+        public CameraResult[] Rows { set { rows = value; NotifyDataSetChanged(); } }
+        public override int Count => rows.Length;
+        public override CameraResult this[int position] => rows[position];
+        public override long GetItemId(int position) => position;
+
+        public override View GetView(int position, View? convertView, ViewGroup? parent)
+        {
+            var row = rows[position];
+            bool flagged = row.NeedsReview;
+            Color main = flagged ? Look.AmberText : Look.Fore, sub = flagged ? Look.AmberText : Look.Muted;
+            var line = Look.Row(context).Pad(8, 6, 8, 6);
+            line.SetBackgroundColor(chosen.Contains(row) ? Color.ParseColor("#3C3424") : position % 2 == 0 ? Look.RowA : Look.RowB);
+            var left = Look.Column(context);
+            left.AddView(Look.Text(context, row.Status, 13, main));
+            left.AddView(Look.Text(context, $"{row.File.Name}   {(row.File.Captured.HasValue ? row.File.DateFolder : "")}", 12, sub));
+            line.AddView(left, Look.Weight());
+            var right = Look.Column(context);
+            right.SetGravity(GravityFlags.End);
+            right.AddView(Look.Text(context, row.File.Size?.ToString("N0") ?? "?", 12, sub));
+            right.AddView(Look.Text(context, row.Locations.FirstOrDefault()?.Size?.ToString("N0") ?? "—", 12, sub));
+            line.AddView(right);
+            return line;
         }
     }
 
-    async Task Scan()
+    // ---------- Thumbnails ----------
+
+    const int PageSize = 12;
+    readonly Dictionary<int, List<(Entry entry, Bitmap? image)>> pages = [];
+    readonly HashSet<Entry> picked = [];
+    List<Entry>? order;
+    int pageIndex;
+
+    async Task LoadPage(int index)
     {
-        var host = address.Text!.Trim();
-        if (!System.Net.IPAddress.TryParse(host, out _)) { status.Text = "Enter the camera IP address."; return; }
-        GetPreferences(FileCreationMode.Private)!.Edit()!.PutString("host", host)!.Apply();
-        scan.Enabled = choose.Enabled = address.Enabled = false;
-        results.Adapter = null;
-        var manager = (ConnectivityManager)GetSystemService(ConnectivityService)!;
-        try {
+        if (pages.ContainsKey(index)) { pageIndex = index; refresh?.Invoke(); return; }
+        var received = new List<(Entry, Bitmap?)>();
+        var inventory = order ?? (Work.Rows.Length > 0 ? Work.Rows.Select(r => r.File).Reverse().OrderByDescending(f => f.Captured).ToList() : null);
+        await Work.Thumbnails(this, inventory, index, PageSize, list => order = list, (entry, jpeg) => {
+            Bitmap? image = null;
+            if (jpeg != null) {
+                var bounds = new BitmapFactory.Options { InSampleSize = 2 };
+                image = BitmapFactory.DecodeByteArray(jpeg, 0, jpeg.Length, bounds);
+            }
+            lock (received) received.Add((entry, image));
+        });
+        if (received.Count > 0) { pages[index] = received; pageIndex = index; }
+        RunOnUiThread(() => refresh?.Invoke());
+    }
+
+    View ThumbsScreen()
+    {
+        var page = Look.Column(this);
+        page.AddView(Tabs().Pad(10, 10, 10, 0));
+        var tools = Look.Row(this).Pad(12, 10, 12, 0);
+        tools.SetGravity(GravityFlags.CenterVertical);
+        var reload = Look.Text(this, "⟳", 20, Look.Fore);
+        reload.Click += (_, _) => { if (Work.Running) return; pages.Clear(); picked.Clear(); order = null; _ = LoadPage(0); };
+        tools.AddView(reload);
+        var previous = Look.Text(this, "«", 22, Look.Amber, heading: true);
+        previous.Click += (_, _) => { if (!Work.Running && pageIndex > 0) _ = LoadPage(pageIndex - 1); };
+        tools.AddView(previous.Margins(16, 0, 8, 0));
+        var label = Look.Text(this, "", 14);
+        tools.AddView(label);
+        var next = Look.Text(this, "»", 22, Look.Amber, heading: true);
+        next.Click += (_, _) => { if (!Work.Running && order != null && (pageIndex + 1) * PageSize < order.Count) _ = LoadPage(pageIndex + 1); };
+        tools.AddView(next.Margins(8, 0, 0, 0));
+        tools.AddView(new View(this), Look.Weight());
+        var clear = Look.Text(this, "Clear", 14);
+        clear.Click += (_, _) => { picked.Clear(); refresh?.Invoke(); };
+        tools.AddView(clear);
+        page.AddView(tools);
+        var grid = new GridView(this) { NumColumns = 3 };
+        grid.SetHorizontalSpacing(this.Dp(6));
+        grid.SetVerticalSpacing(this.Dp(6));
+        grid.SetPadding(this.Dp(10), this.Dp(10), this.Dp(10), this.Dp(10));
+        var tiles = new TileAdapter(this, picked);
+        grid.Adapter = tiles;
+        page.AddView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+        var get = Look.Primary(this, "Download selected");
+        get.TextSize = 16;
+        get.Click += (_, _) => {
+            if (picked.Count == 0 || Work.Running) return;
+            var files = picked.ToArray();
+            picked.Clear();
+            Show(Screen.Main);
+            _ = Work.Scan(this, true, files);
+        };
+        page.AddView(get.Margins(10, 0, 10, 0));
+        get.LayoutParameters!.Height = this.Dp(48);
+        page.AddView(Footer($"{PageSize} per page"));
+        grid.ItemClick += (_, e) => {
+            var entry = tiles[e.Position].entry;
+            if (!picked.Remove(entry)) picked.Add(entry);
+            refresh?.Invoke();
+        };
+        refresh = () => {
+            int total = order?.Count ?? 0;
+            label.Text = total == 0 ? (Work.Running ? "Loading…" : "No previews") : $"{pageIndex + 1} / {(total + PageSize - 1) / PageSize}";
+            tiles.Items = pages.GetValueOrDefault(pageIndex) ?? [];
+            get.Text = picked.Count > 0 ? $"Download selected ({picked.Count})" : "Download selected";
+            Look.Enable(get, picked.Count > 0 && !Work.Running);
+            summary.Text = Work.Running ? Work.Status : $"{PageSize} per page";
+        };
+        return page;
+    }
+
+    sealed class TileAdapter(Context context, HashSet<Entry> picked) : BaseAdapter<(Entry entry, Bitmap? image)>
+    {
+        List<(Entry entry, Bitmap? image)> items = [];
+        public List<(Entry entry, Bitmap? image)> Items { set { items = value; NotifyDataSetChanged(); } }
+        public override int Count => items.Count;
+        public override (Entry entry, Bitmap? image) this[int position] => items[position];
+        public override long GetItemId(int position) => position;
+
+        public override View GetView(int position, View? convertView, ViewGroup? parent)
+        {
+            var (entry, image) = items[position];
+            bool on = picked.Contains(entry);
+            var tile = Look.Column(context).Pad(6, 6, 6, 6);
+            tile.Background = new ChamferDrawable(context, Color.ParseColor("#1B2026"), on ? Look.Amber : Color.ParseColor("#5A6470"));
+            var top = Look.Row(context);
+            top.AddView(Look.Text(context, on ? "☑" : "☐", 16, on ? Look.Amber : Look.Fore), Look.Weight());
+            top.AddView(Look.Hazard(context, 3, on ? Look.Amber : Look.Dim));
+            tile.AddView(top);
+            if (image != null) {
+                var picture = new ImageView(context);
+                picture.SetImageBitmap(image);
+                picture.SetScaleType(ImageView.ScaleType.CenterCrop);
+                tile.AddView(picture, new LinearLayout.LayoutParams(-1, context.Dp(70)));
+            } else {
+                var none = Look.Text(context, "No preview", 11, Look.Muted);
+                none.Gravity = GravityFlags.Center;
+                none.SetBackgroundColor(Look.Page);
+                tile.AddView(none, new LinearLayout.LayoutParams(-1, context.Dp(70)));
+            }
+            var name = Look.Text(context, entry.Name, 11, on ? Look.AmberText : Look.Fore);
+            name.Gravity = GravityFlags.Center;
+            name.SetSingleLine();
+            tile.AddView(name.Margins(0, 4, 0, 0));
+            return tile;
+        }
+    }
+
+    // ---------- Downloaded ----------
+
+    View SavedScreen()
+    {
+        var page = Look.Column(this);
+        page.AddView(Tabs().Pad(10, 10, 10, 0));
+        var list = new ListView(this) { Divider = null };
+        page.AddView(list, new LinearLayout.LayoutParams(-1, 0, 1) { TopMargin = this.Dp(10), LeftMargin = this.Dp(10), RightMargin = this.Dp(10) });
+        var empty = Look.Text(this, "Completed downloads will appear here.", 13, Look.Muted);
+        empty.Gravity = GravityFlags.Center;
+        page.AddView(empty.Pad(0, 0, 0, 20));
+        page.AddView(Footer(""));
+        int shown = -1;
+        refresh = () => {
+            List<Saved> items;
+            lock (Work.History) items = Work.History.ToList();
+            summary.Text = items.Count == 0 ? "No downloads this session" : $"{items.Count:N0} saved this session";
+            empty.Visibility = items.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+            if (items.Count == shown) return;
+            shown = items.Count;
+            list.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleListItem1,
+                items.Select(s => $"{s.At:HH:mm:ss}   {s.File.Name}   {s.File.Size:N0} bytes\n{s.Location}").ToArray());
+        };
+        list.SetBackgroundColor(Look.RowA);
+        return page;
+    }
+
+    // ---------- Camera ----------
+
+    View CameraScreen()
+    {
+        var page = Look.Column(this);
+        page.AddView(Tabs().Pad(10, 10, 10, 0));
+        var scroll = new ScrollView(this);
+        var body = Look.Column(this).Pad(10, 10, 10, 10);
+        scroll.AddView(body);
+        page.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        var head = Look.Row(this);
+        head.SetGravity(GravityFlags.CenterVertical);
+        var state = Look.Text(this, "Reading camera information over Wi-Fi", 12, Color.ParseColor("#CBD4DB"));
+        head.AddView(state, Look.Weight());
+        var reread = Look.Secondary(this, "Refresh camera", 13).Pad(10, 6, 10, 6);
+        reread.Click += (_, _) => _ = Work.ReadBody(this);
+        head.AddView(reread);
+        body.AddView(head);
+
+        LinearLayout Card(string caption)
+        {
+            var card = Look.Column(this).Pad(16, 12, 16, 12);
+            card.Background = new ChamferDrawable(this, Color.ParseColor("#1C2229"), Color.ParseColor("#4B5660"), 0);
+            card.AddView(Look.Caption(this, caption, Color.ParseColor("#FF9F39")));
+            body.AddView(card.Margins(0, 10, 0, 0));
+            return card;
+        }
+        var bodyCard = Card("Camera body");
+        var model = Look.Text(this, Work.CameraName, 22, Look.Bright, heading: true);
+        bodyCard.AddView(model.Margins(0, 6, 0, 8));
+        var bodyRows = Look.Column(this);
+        bodyCard.AddView(bodyRows);
+        var clock = Look.Secondary(this, "Set camera clock", 13).Pad(10, 6, 10, 6);
+        clock.Click += (_, _) => ConfirmClock();
+        bodyCard.AddView(clock.Margins(0, 8, 0, 0));
+        var power = Card("Power  /  storage");
+        var powerRows = Look.Column(this);
+        power.AddView(powerRows.Margins(0, 8, 0, 0));
+        page.AddView(Footer(""));
+
+        void Readout(LinearLayout panel, string label, string? value, double? percent = null)
+        {
+            var line = Look.Row(this).Pad(0, 4, 0, 4);
+            line.AddView(Look.Text(this, label, 13, Look.ReadoutLabel), Look.Weight());
+            var text = Look.Text(this, string.IsNullOrWhiteSpace(value) ? "Unavailable" : value, 13, Look.Bright);
+            text.SetTypeface(Look.Body, TypefaceStyle.Bold);
+            line.AddView(text);
+            panel.AddView(line);
+            if (percent is double p) {
+                var meter = new Meter(this, 5) { Value = p, Track = Color.DimGray };
+                panel.AddView(meter.Margins(0, 2, 0, 10));
+            }
+        }
+        CameraInfo? drawn = null;
+        refresh = () => {
+            Look.Enable(reread, !Work.Running);
+            var info = Work.Body;
+            Look.Enable(clock, !Work.Running && info?.ClockDrift != null);
+            summary.Text = info == null ? "" : $"{info.Operations.Length} operations / {info.Properties.Length} properties";
+            state.Text = Work.Running ? "Reading camera information…" : Work.BodyMessage ?? (info == null ? "Camera not read yet" : $"Wi-Fi snapshot  /  {DateTime.Now:HH:mm:ss}");
+            if (info == null || info == drawn) return;
+            drawn = info;
+            model.Text = Work.CameraName;
+            bodyRows.RemoveAllViews();
+            powerRows.RemoveAllViews();
+            Readout(bodyRows, "Manufacturer", info.Manufacturer);
+            Readout(bodyRows, "Device version", info.Version);
+            Readout(bodyRows, "Serial number", info.Serial);
+            var shown = info.Clock;
+            if (shown?.Length >= 15 && DateTime.TryParseExact(shown[..15], "yyyyMMdd'T'HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var time)) shown = time.ToString("dd MMM yyyy  HH:mm:ss");
+            Readout(bodyRows, "Camera clock", shown);
+            if (info.ClockDrift is TimeSpan drift) Readout(bodyRows, "UTC clock accuracy", Clock.Drift(drift));
+            if (info.ZoneOffset is TimeSpan zone) Readout(bodyRows, "Camera time zone", Clock.Offset(zone));
+            Readout(bodyRows, "Wi-Fi address", Store.Host(this));
+            Readout(powerRows, "Battery", info.Battery is int level ? $"{level}%" : null, info.Battery);
+            if (info.Cards.Count == 0) Readout(powerRows, "Storage", null);
+            foreach (var card in info.Cards) {
+                Readout(powerRows, "Card", card.Description);
+                Readout(powerRows, "Capacity", card.Capacity is ulong max ? $"{max / 1e9:0.#} GB" : null);
+                Readout(powerRows, "Free space", card.Free is ulong free ? $"{free / 1e9:0.#} GB" : null);
+                if (card.Capacity is ulong total && card.Free is ulong left && left <= total) {
+                    double used = 100.0 * (total - left) / total;
+                    Readout(powerRows, "Used", $"{used:0.#}%", used);
+                }
+            }
+        };
+        return page;
+    }
+
+    void ConfirmClock()
+    {
+        var zone = Work.Body?.ZoneOffset;
+        var phone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now);
+        var note = zone is TimeSpan z && Math.Abs((z - phone).TotalMinutes) >= 1
+            ? $"\n\nThe camera's time zone is {Clock.Offset(z)} but this phone's is {Clock.Offset(phone)}, so afterwards the camera will show " +
+              $"{DateTime.UtcNow + z:HH:mm}. To avoid that, change Time zone or Daylight saving in the camera's Date/Time menu first."
+            : "";
+        new AlertDialog.Builder(this)
+            .SetTitle("Set camera clock")!
+            .SetMessage($"Set the {Work.CameraName} clock to this phone's time ({DateTime.Now:dd MMM yyyy HH:mm:ss})?\n\n" +
+                "Only the time is changed. The camera's time zone and daylight saving settings stay as they are." + note)!
+            .SetPositiveButton("Set clock", async (_, _) => { await Work.SetClock(this); await Work.ReadBody(this); })!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .Show();
+    }
+
+    // ---------- Settings ----------
+
+    View SettingsScreen()
+    {
+        var scroll = new ScrollView(this);
+        var page = Look.Column(this).Pad(14, 14, 14, 14);
+        scroll.AddView(page);
+        var card = Look.Column(this).Pad(14, 14, 14, 14);
+        card.Background = new PanelDrawable(this);
+        page.AddView(card);
+        card.AddView(Look.Caption(this, "Camera address"));
+        var address = new EditText(this) { Text = Store.Host(this), Hint = "192.168.1.68", InputType = Android.Text.InputTypes.ClassText };
+        address.SetTextColor(Look.Bright);
+        address.SetHintTextColor(Look.Dim);
+        address.SetSingleLine();
+        card.AddView(address);
+        var state = Look.Text(this, "Discover a Canon EOS camera on this network or enter its address.", 12, Look.Muted);
+        card.AddView(state.Margins(0, 4, 0, 8));
+        var found = Look.Column(this);
+        card.AddView(found);
+        var buttons = Look.Row(this);
+        var discover = Look.Secondary(this, "Discover", 14);
+        discover.SetTextColor(Color.ParseColor("#FFAC44"));
+        buttons.AddView(discover, Look.Weight(1, this.Dp(44)));
+        var save = Look.Primary(this, "Save");
+        save.TextSize = 15;
+        buttons.AddView(save, new LinearLayout.LayoutParams(0, this.Dp(44), 1) { LeftMargin = this.Dp(8) });
+        card.AddView(buttons.Margins(0, 8, 0, 0));
+        FoundCamera[] results = [];
+        discover.Click += async (_, _) => {
+            Look.Enable(discover, false);
+            state.Text = "Searching…";
+            found.RemoveAllViews();
+            try {
+                results = await Work.Discover(this, true);
+                state.Text = results.Length switch {
+                    0 => "No EOS camera found. Wake the camera or enter its IP.",
+                    1 => $"{results[0].Model} found. Save to use this address.",
+                    _ => "Choose a camera, then save."
+                };
+                foreach (var camera in results) {
+                    var pick = Look.Secondary(this, $"{camera.Model}   {camera.Address}", 13);
+                    pick.Click += (_, _) => address.Text = camera.Address;
+                    found.AddView(pick.Margins(0, 0, 0, 6));
+                }
+                if (results.Length == 1) address.Text = results[0].Address;
+            } catch (Exception ex) {
+                state.Text = "Discovery failed. Enter the IP manually. " + ex.Message;
+            } finally { Look.Enable(discover, true); }
+        };
+        save.Click += (_, _) => {
+            var ip = address.Text?.Trim() ?? "";
+            if (!System.Net.IPAddress.TryParse(ip, out _)) { state.Text = "Enter the camera IP address."; return; }
+            var match = results.FirstOrDefault(r => r.Address == ip);
+            Store.SaveCamera(this, ip, match?.Id ?? (ip == Store.Host(this) ? Store.CameraId(this) : null));
+            if (match != null) Work.CameraName = match.Model.StartsWith("Canon ") ? match.Model[6..] : match.Model;
+            Work.Rows = [];
+            pages.Clear();
+            order = null;
+            Show(Screen.Main);
+        };
+
+        var place = Look.Column(this).Pad(14, 14, 14, 14);
+        place.Background = new PanelDrawable(this);
+        page.AddView(place.Margins(0, 12, 0, 0));
+        place.AddView(Look.Caption(this, "Archive destination"));
+        var current = Look.Text(this, Store.Archive(this)?.Label ?? "Not chosen", 15, Look.Bright);
+        place.AddView(current.Margins(0, 6, 0, 8));
+        var choose = Look.Secondary(this, "Change destination", 14);
+        choose.Click += (_, _) => ChooseDestination();
+        place.AddView(choose, new LinearLayout.LayoutParams(-1, this.Dp(44)));
+        place.AddView(Look.Text(this, "The gallery keeps photos in Pictures/Beamly. A chosen folder can be phone storage, an SD card, " +
+            "a USB drive or a cloud app that offers a folder. RAW files are stored either way, but some gallery apps do not show them.", 12, Look.Muted).Margins(0, 8, 0, 0));
+        refresh = () => current.Text = Store.Archive(this)?.Label ?? "Not chosen";
+        return scroll;
+    }
+
+    sealed class Insets : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    {
+        public WindowInsets OnApplyWindowInsets(View view, WindowInsets insets)
+        {
 #pragma warning disable CA1422
-            var wifi = manager.GetAllNetworks().FirstOrDefault(n =>
-                manager.GetNetworkCapabilities(n)?.HasTransport(TransportType.Wifi) == true);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.R) {
+                var bars = insets.GetInsets(WindowInsets.Type.SystemBars());
+                view.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
+            } else view.SetPadding(insets.SystemWindowInsetLeft, insets.SystemWindowInsetTop, insets.SystemWindowInsetRight, insets.SystemWindowInsetBottom);
 #pragma warning restore CA1422
-            if (wifi == null || !manager.BindProcessToNetwork(wifi)) throw new IOException("Join Wi-Fi first.");
-            var rows = await Task.Run(() => {
-                var camera = new Camera(host, Inventory.Identity(FilesDir!.AbsolutePath));
-                var files = camera.Scan(msg => RunOnUiThread(() => status.Text = msg));
-                RunOnUiThread(() => status.Text = "Checking files…");
-                return Inventory.Compare(files, folder == null ? null : Archive(folder));
-            });
-            status.Text = Inventory.Summary(rows);
-            results.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleListItem1,
-                rows.Select(r => $"{r.File.Name}   {r.Status}\n{r.File.Size:N0} bytes   {r.Location}").ToArray());
-        } catch (Exception e) { status.Text = "Scan failed. " + e.Message; }
-        finally {
-            manager.BindProcessToNetwork(null);
-            scan.Enabled = choose.Enabled = address.Enabled = true;
+            return insets;
         }
     }
 }
- 
 
+/// <summary>Clock wording shared with the desktop Camera tab.</summary>
+static class Clock
+{
+    public static string Drift(TimeSpan drift)
+    {
+        var size = TimeSpan.FromSeconds(Math.Round(Math.Abs(drift.TotalSeconds)));
+        if (size.TotalSeconds < 3) return "Accurate (within 3 s)";
+        string amount = size.TotalHours >= 1 ? $"{(int)size.TotalHours} h {size.Minutes} min"
+            : size.TotalMinutes >= 1 ? $"{size.Minutes} min {size.Seconds} s" : $"{size.Seconds} s";
+        return amount + (drift > TimeSpan.Zero ? " fast" : " slow");
+    }
+
+    public static string Offset(TimeSpan offset)
+    {
+        var minutes = (int)Math.Round(offset.TotalMinutes);
+        return $"UTC{(minutes < 0 ? "-" : "+")}{Math.Abs(minutes) / 60:00}:{Math.Abs(minutes) % 60:00}";
+    }
+}
+
+/// <summary>Aperture logo from the desktop title bar.</summary>
+sealed class Aperture(Context context) : View(context)
+{
+    readonly Paint paint = new(PaintFlags.AntiAlias) { Color = Color.White };
+    protected override void OnDraw(Canvas canvas)
+    {
+        float r = Math.Min(Width, Height) / 2f - 1, cx = Width / 2f, cy = Height / 2f;
+        paint.SetStyle(Paint.Style.Fill);
+        canvas.DrawCircle(cx, cy, r, paint);
+        paint.Color = Look.Bar;
+        paint.StrokeWidth = Context!.Dp(1.6);
+        for (int i = 0; i < 6; i++) {
+            double a = i * Math.PI / 3, b = a + Math.PI / 2.4;
+            canvas.DrawLine(cx + (float)(r * .32 * Math.Cos(a)), cy + (float)(r * .32 * Math.Sin(a)),
+                cx + (float)(r * Math.Cos(b)), cy + (float)(r * Math.Sin(b)), paint);
+        }
+        paint.SetStyle(Paint.Style.Fill);
+        canvas.DrawCircle(cx, cy, r * .3f, paint);
+        paint.Color = Color.White;
+    }
+}
+
+/// <summary>Amber folder outline beside the archive destination.</summary>
+sealed class Folder(Context context) : View(context)
+{
+    readonly Paint paint = new(PaintFlags.AntiAlias) { Color = Look.Amber };
+    protected override void OnDraw(Canvas canvas)
+    {
+        paint.SetStyle(Paint.Style.Stroke);
+        paint.StrokeWidth = Context!.Dp(2);
+        paint.StrokeJoin = Paint.Join.Round;
+        float w = Width - paint.StrokeWidth, h = Height - paint.StrokeWidth, o = paint.StrokeWidth / 2;
+        using var path = new Android.Graphics.Path();
+        path.MoveTo(o, o + h * .1f); path.LineTo(o + w * .38f, o + h * .1f); path.LineTo(o + w * .48f, o + h * .28f);
+        path.LineTo(o + w, o + h * .28f); path.LineTo(o + w, o + h); path.LineTo(o, o + h); path.Close();
+        canvas.DrawPath(path, paint);
+    }
+}

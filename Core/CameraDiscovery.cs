@@ -106,7 +106,9 @@ public static class CameraDiscovery
 
         var adapters = NetworkInterface.GetAllNetworkInterfaces()
             .Where(n=>n.OperationalStatus==OperationalStatus.Up && n.SupportsMulticast &&
-                n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211)
+                // Android does not report wlan0 as Wireless80211, so allow any non-loopback adapter there.
+                (OperatingSystem.IsAndroid() ? n.NetworkInterfaceType != NetworkInterfaceType.Loopback
+                    : n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211))
             .SelectMany(n=>n.GetIPProperties().UnicastAddresses)
             .Where(a=>a.Address.AddressFamily==AddressFamily.InterNetwork && a.PrefixLength>0).ToArray();
         var tasks = new List<Task>();
