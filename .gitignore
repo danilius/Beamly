@@ -5,3 +5,6 @@ downloads/
 *.part
 ref/
 tmp/
+
+# Screenshots taken for the wiki; may show personal photos or paths
+screenshots/
