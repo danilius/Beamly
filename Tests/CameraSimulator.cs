@@ -1,0 +1,127 @@
+using System.Net.Sockets;
+using System.Text;
+using System.IO;
+
+sealed class CameraSimulator(TcpListener server, Guid id)
+{
+    static void Check(bool ok)
+    {
+        if (!ok) throw new InvalidDataException("Unexpected camera request.");
+    }
+
+    static byte[] Read(BinaryReader r, uint expected)
+    {
+        int length = r.ReadInt32();
+        Check(r.ReadUInt32() == expected);
+        return r.ReadBytes(length - 8);
+    }
+
+    static void Packet(BinaryWriter w, uint type, byte[] body)
+    {
+        w.Write(8 + body.Length);
+        w.Write(type);
+        w.Write(body);
+    }
+
+    static byte[] ObjectInfo(string name, ushort format, uint size)
+    {
+        var header = new byte[53];
+        BitConverter.GetBytes(format).CopyTo(header, 4);
+        BitConverter.GetBytes(size).CopyTo(header, 8);
+        header[52] = (byte)(name.Length + 1);
+        return [..header, ..Encoding.Unicode.GetBytes(name + "\0")];
+    }
+
+    public Task Simulate(byte[]? payload = null, bool interrupt = false, bool batch = false, bool badHash = false,
+        Action? pauseScan = null, Action? pauseTransfer = null, bool retry = false, byte[]? thumbnail = null,
+        bool cameraInfo = false) => Task.Run(() => {
+        using var command = server.AcceptTcpClient();
+        var r = new BinaryReader(command.GetStream());
+        var w = new BinaryWriter(command.GetStream());
+        Check(Read(r, 1).Take(16).SequenceEqual(id.ToByteArray()));
+        Packet(w, 2, [11,0,0,0]);
+        using var events = server.AcceptTcpClient();
+        Check(BitConverter.ToUInt32(Read(new BinaryReader(events.GetStream()), 3)) == 11);
+        Packet(new BinaryWriter(events.GetStream()), 4, []);
+        uint tx = 0;
+        void Reply(ushort op, byte[]? data = null, uint handle = 2)
+        {
+            var request = Read(r, 6);
+            Check(BitConverter.ToUInt16(request, 4) == op && BitConverter.ToUInt32(request, 6) == tx);
+            if (op == 0x1009) Check(BitConverter.ToUInt32(request, 10) == handle);
+            var tid = BitConverter.GetBytes(tx++);
+            if (data != null) {
+                Packet(w, 9, [..tid, ..BitConverter.GetBytes(data.LongLength)]);
+                int split = Math.Min(3,data.Length);
+                Packet(w, 10, [..tid, ..data[..split]]);
+                Packet(w, 12, [..tid, ..data[split..]]);
+            }
+            Packet(w, 7, [1,32,..tid]);
+        }
+        Reply(0x1002);
+        if (cameraInfo) {
+            static byte[] Text(string value) => [(byte)(value.Length+1), ..Encoding.Unicode.GetBytes(value+"\0")];
+            Reply(0x1001, [100,0, 0,0,0,0, 0,0, 0, 0,0,
+                2,0,0,0, 1,16, 5,16, 0,0,0,0, 2,0,0,0, 1,80, 17,80,
+                0,0,0,0, 0,0,0,0, ..Text("Canon"),..Text("EOS 80D"),..Text("1.0.2"),..Text("TEST")]);
+            Reply(0x1004,[1,0,0,0,1,0,1,0]);
+            Reply(0x1005,[4,0,3,0,0,0,..BitConverter.GetBytes(64000000000UL),
+                ..BitConverter.GetBytes(24000000000UL),255,255,255,255,..Text("SD"),0]);
+            Reply(0x1015,[72]);
+            Reply(0x1015,Text("20261217T194000"));
+            Reply(0x1003);
+            return;
+        }
+        void WaitForCancel(Action signal)
+        {
+            command.ReceiveTimeout = 5000;
+            signal();
+            try { Check(r.BaseStream.ReadByte() == -1); }
+            catch (IOException e) when (e.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset }) { }
+        }
+        if (pauseScan != null) {
+            Check(BitConverter.ToUInt16(Read(r,6),4) == 0x1004);
+            WaitForCancel(pauseScan);
+            return;
+        }
+        byte[] Info(uint handle) => handle switch {
+            2 => [..ObjectInfo("IMG_0001.CR2", 0x3000, (uint)(payload?.Length ?? 2)), 16,
+                  ..Encoding.Unicode.GetBytes("20261202T101112\0")],
+            3 => ObjectInfo("IMG_0001.JPG", 0x3801, 42),
+            4 => ObjectInfo("MVI_0002.MOV", 0x3000, 100),
+            _ => ObjectInfo("DCIM", 0x3001, 0)
+        };
+        if (thumbnail == null) {
+            Reply(0x1004, [1,0,0,0,1,0,1,0]);
+            Reply(0x1007, [4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0]);
+            for (uint handle=1; handle<=4; handle++) Reply(0x1008,Info(handle));
+        }
+        if (thumbnail != null) {
+            foreach (var handle in new uint[] {2,4,3}) {
+                Reply(0x1008,Info(handle));
+                var request = Read(r,6);
+                Check(BitConverter.ToUInt16(request,4) == 0x100A && BitConverter.ToUInt32(request,10) == handle);
+                var tid = BitConverter.GetBytes(tx++);
+                if (handle == 4) Packet(w,7,[10,32,..tid]);
+                else {
+                    Packet(w,9,[..tid,..BitConverter.GetBytes(thumbnail.LongLength)]);
+                    Packet(w,12,[..tid,..thumbnail]);
+                    Packet(w,7,[1,32,..tid]);
+                }
+            }
+            Reply(0x1003);
+            return;
+        }
+        if (batch && !retry) Reply(0x1009, payload);
+        if (interrupt || pauseTransfer != null) {
+            Check(BitConverter.ToUInt16(Read(r, 6), 4) == 0x1009);
+            Packet(w, 9, [..BitConverter.GetBytes(tx), ..BitConverter.GetBytes(batch ? 42L : payload!.LongLength)]);
+            Packet(w, 10, [..BitConverter.GetBytes(tx), 1, 2, 3]);
+            if (pauseTransfer != null) WaitForCancel(pauseTransfer);
+            return;
+        }
+        if (batch) Reply(0x1009, new byte[42], 3);
+        else if (payload != null) Reply(0x1009, payload);
+        if (!badHash) Reply(0x1003);
+    });
+}

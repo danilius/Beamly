@@ -1,0 +1,286 @@
+<Window x:Class="CardCheck.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CardCheck"
+ Title="CardCheck   /   Canon EOS 80D" Width="950" MinWidth="870" SizeToContent="Height" WindowStyle="None" ResizeMode="CanMinimize" Background="#0D1014" FontFamily="Segoe UI" FontSize="14" Foreground="#F2F5F7" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" PreviewKeyDown="Keys">
+ <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Armour.xaml"/></ResourceDictionary.MergedDictionaries>
+  <Style TargetType="RadioButton" x:Key="Tab">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FontFamily" Value="Bahnschrift"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="-16,0,0,0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+    <Grid Height="35">
+     <Path Name="Bar" Stretch="Fill" Stroke="#56616C" Fill="#262D35" Data="M0,0 H121 L144,34 H7 Z"/>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="17,0,21,0">
+      <Path Name="Marks" Fill="#74818E" Data="M0,10 L6,0 H12 L6,10Z M10,10 L16,0 H22 L16,10Z M20,10 L26,0 H32 L26,10Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <ContentPresenter VerticalAlignment="Center"/>
+     </StackPanel>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <!-- Compensate for the narrower Files tab so its trailing bevel stays 25 px wide. -->
+     <Trigger Property="Name" Value="FilesTab">
+      <Setter TargetName="Bar" Property="Data" Value="M0,0 H84 L109,34 H5 Z"/>
+     </Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Bar" Property="Fill" Value="#0D1014"/><Setter TargetName="Marks" Property="Fill" Value="#FF9125"/><Setter Property="Foreground" Value="#FFB05A"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Stroke" Value="#FFA63A"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bar" Property="Stroke" Value="#FFC879"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+   <Setter Property="Foreground" Value="#DAE2E9"/>
+   <Style.Triggers>
+    <Trigger Property="IsChecked" Value="True"><Setter Property="Panel.ZIndex" Value="5"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <LinearGradientBrush x:Key="Steel" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#414951" Offset="0"/><GradientStop Color="#242A31" Offset=".12"/><GradientStop Color="#171B21" Offset="1"/></LinearGradientBrush>
+  <LinearGradientBrush x:Key="Amber" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFB44E" Offset="0"/><GradientStop Color="#FF9018" Offset=".42"/><GradientStop Color="#F47309" Offset="1"/></LinearGradientBrush>
+  <DrawingBrush x:Key="Stripes" TileMode="Tile" Viewport="0,0,13,10" ViewportUnits="Absolute" Viewbox="0,0,13,10" ViewboxUnits="Absolute"><DrawingBrush.Drawing><GeometryDrawing Brush="#FF9125" Geometry="M0,10 L6,0 13,0 7,10Z"/></DrawingBrush.Drawing></DrawingBrush>
+  <DrawingBrush x:Key="GridLines" TileMode="Tile" Viewport="0,0,22,22" ViewportUnits="Absolute">
+   <DrawingBrush.Drawing><GeometryDrawing Geometry="M0,22 L0,0 22,0"><GeometryDrawing.Pen><Pen Brush="#284E687A" Thickness="1"/></GeometryDrawing.Pen></GeometryDrawing></DrawingBrush.Drawing>
+  </DrawingBrush>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="15,7"/><Setter Property="Margin" Value="6,0"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="#242A31"/><Setter Property="BorderBrush" Value="#87939F"/><Setter Property="Foreground" Value="#F2F5F7"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Edge" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+     <Grid><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/><Border x:Name="Shine" Background="White" Opacity="0" Margin="-5" CornerRadius="4"/></Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shine" Property="Opacity" Value=".09"/><Setter TargetName="Edge" Property="BorderBrush" Value="White"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="#FFB744"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Edge" Property="Opacity" Value=".68"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Edge" Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Bare" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="9,6"/><Setter Property="Margin" Value="1,0"/></Style>
+  <Style x:Key="DetailsToggle" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Foreground" Value="#F3F6FA"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Name="Glow" Background="Transparent" CornerRadius="5" Padding="10,6" VerticalAlignment="Center">
+     <ContentPresenter/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Glow" Property="Background" Value="#192028"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Glow" Property="Background" Value="#2A323C"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Glow" Property="Background" Value="#37414B"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Pager" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Width" Value="42"/>
+   <Setter Property="Margin" Value="4,0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Grid Name="Frame" Height="32">
+     <Path Name="Plate" Stretch="Fill" Data="M0,0 H32 L41,15.5 32,31 H0 Z" Fill="{StaticResource Steel}" Stroke="#788694"/>
+     <Path Name="Chevrons" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M0,0 L6,7 0,14 M8,0 L14,7 8,14" StrokeThickness="2.6" Stroke="#FF9828"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Stroke" Value="#FF9828"/><Setter TargetName="Plate" Property="Fill" Value="#403229"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chevrons" Property="Stroke" Value="White"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="9,7"/><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="Orange"/><Setter Property="Background" Value="#101419"/><Setter Property="BorderBrush" Value="#FF941F"/></Style>
+  <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="#363E47"/><Setter Property="Foreground" Value="White"/><Setter Property="Padding" Value="5,8"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+ </ResourceDictionary></Window.Resources>
+ <Border Background="#101419" BorderThickness="1" BorderBrush="#66717C">
+ <StackPanel>
+  <DockPanel Height="50" Background="{StaticResource Steel}">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center" Margin="0,0,9,0">
+    <Ellipse Name="Lamp" Fill="#94A2AF" Width="8" Height="8"/>
+    <Button Name="BodyShortcut" Click="OpenBody" Style="{StaticResource DetailsToggle}" ToolTip="Read camera information" Margin="0,0,8,0">
+     <TextBlock Name="Link" Text="EOS 80D   /   Standby" VerticalAlignment="Center" Foreground="#D3DBE4"/>
+    </Button>
+    <Rectangle Width="1" Fill="#46505A" Margin="0,4,10,4"/>
+    <Button Style="{StaticResource Bare}" Name="SettingsButton" ToolTip="Camera settings" FontFamily="Segoe MDL2 Assets" FontSize="17" Content="&#xE713;" Click="SettingsClick"/>
+    <Button Style="{StaticResource Bare}" ToolTip="Minimise" FontFamily="Segoe MDL2 Assets" Content="&#xE921;" Click="Minimise"/>
+    <Button Style="{StaticResource Bare}" ToolTip="Close" FontFamily="Segoe MDL2 Assets" Content="&#xE8BB;" Click="Exit"/>
+   </StackPanel>
+   <StackPanel Orientation="Horizontal" Margin="22,0" VerticalAlignment="Center">
+    <Viewbox Width="28" Height="28"><Canvas Width="32" Height="32">
+     <Ellipse Width="32" Height="32" Fill="#F4F6F8"/>
+     <Path Stroke="#171C21" StrokeThickness="1.7" Fill="#171C21" Data="M10,16 L13,10.8 19,10.8 22,16 19,21.2 13,21.2Z M10,16 L19,0 M13,10.8 L30,10.8 M19,10.8 L28,26 M22,16 L13,32 M19,21.2 L1,21.2 M13,21.2 L4,5"/>
+    </Canvas></Viewbox>
+    <Rectangle Width="1" Fill="#69747C" Margin="16,2"/>
+    <TextBlock Text="CARDCHECK" FontFamily="Bahnschrift" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+   </StackPanel>
+  </DockPanel>
+  <Border Background="#11151A" Padding="26,12" Name="Preferences" Visibility="Collapsed">
+   <StackPanel>
+    <StackPanel Orientation="Horizontal">
+     <TextBlock Text="Camera IP address" VerticalAlignment="Center" Margin="0,0,14,0"/>
+     <TextBox Width="160" Name="Host" Text="192.168.1.68"/>
+     <Button Name="DiscoverButton" Content="Discover" Click="DiscoverClick" Foreground="#FFAC44"/>
+     <ComboBox Name="Choices" Width="150" SelectionChanged="ChooseAddress" Visibility="Collapsed"/>
+     <Button Name="SaveAddress" Content="Save" Click="SaveHost"/><Button Content="Cancel" Click="SettingsClick"/>
+    </StackPanel>
+    <TextBlock Name="DiscoveryState" Foreground="#BECBD6" Margin="0,7,0,0"/>
+   </StackPanel>
+  </Border>
+  <Grid Height="18" Background="#0D1014">
+   <Path Stretch="Fill" Data="M0 0H20L24 15H78L82 0H100" Fill="#343A42" Stroke="#515A64"/>
+   <Rectangle Fill="{StaticResource Stripes}" Width="39" Height="10" HorizontalAlignment="Left" Margin="29,0"/>
+  </Grid>
+  <Border BorderBrush="#505860" BorderThickness="1" Margin="10,0" CornerRadius="7">
+   <Grid>
+    <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".9,1"><GradientStop Color="#2D333B" Offset="0"/><GradientStop Color="#1C2127" Offset=".52"/><GradientStop Color="#14191E" Offset="1"/></LinearGradientBrush></Grid.Background>
+    <Rectangle Name="Metal" IsHitTestVisible="False" Opacity=".045"/>
+    <Ellipse Width="9" Height="9" Fill="{StaticResource Steel}" Stroke="#080C10" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"/>
+    <Ellipse Width="9" Height="9" Fill="{StaticResource Steel}" Stroke="#080C10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"/>
+    <Ellipse Width="9" Height="9" Fill="{StaticResource Steel}" Stroke="#080C10" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"/>
+    <Ellipse Width="9" Height="9" Fill="{StaticResource Steel}" Stroke="#080C10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"/>
+    <Grid Margin="28,22,22,15">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="286"/></Grid.ColumnDefinitions>
+     <StackPanel Grid.Column="0" Margin="0,0,26,0">
+      <TextBlock Text="ARCHIVE DESTINATION" FontFamily="Bahnschrift" FontSize="12" Foreground="#ABB6C1" Margin="0,0,0,6"/>
+      <DockPanel Height="44" Name="PathPanel">
+       <Path Data="M2,4 L13,4 17,9 34,9 Q37,9 37,12 L37,29 Q37,32 34,32 L4,32 Q1,32 1,29 L1,7 Q1,4 2,4Z" Stroke="#FF9020" StrokeThickness="3" VerticalAlignment="Center" Margin="1,0,16,0"/>
+       <Button Name="ChangePath" DockPanel.Dock="Right" Margin="10,0,0,0" Content="Change" Click="Change" VerticalAlignment="Center"/>
+       <StackPanel Name="EditButtons" DockPanel.Dock="Right" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Content="Browse…" Click="Browse"/><Button Name="AcceptPath" Content="OK" Click="Commit" Margin="2,0,0,0" Foreground="#131619" Background="{StaticResource Amber}" BorderBrush="#FFAD42"/>
+       </StackPanel>
+       <Grid>
+        <TextBlock Name="Destination" FontWeight="SemiBold" FontSize="23" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+        <TextBox Name="Archive" FontSize="16" Visibility="Collapsed" VerticalAlignment="Center" ToolTip="Enter to save or Esc to cancel"/>
+       </Grid>
+      </DockPanel>
+      <Grid Height="2" Margin="0,15,0,13"><Rectangle Fill="#545D66" Height="1"/><Rectangle Fill="#FF871A" Width="104" HorizontalAlignment="Left"/></Grid>
+      <DockPanel Height="44">
+       <TextBlock DockPanel.Dock="Right" Name="Amount" FontSize="20" FontFamily="Bahnschrift" Foreground="#FFAA4D" VerticalAlignment="Center"/>
+       <TextBlock Name="Headline" Text="Ready to scan" FontFamily="Bahnschrift" FontSize="32" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      </DockPanel>
+      <TextBlock Name="Status" Text="Download copies missing files only. Info checks the archive first." Foreground="#C4CFDA" TextWrapping="Wrap" MaxHeight="41" MinHeight="41" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      <ProgressBar Name="Busy" Height="4" Margin="0,2,0,17" Foreground="#FF941A" Background="#3E4751" BorderThickness="0"/>
+      <Grid Name="Actions" Height="64">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="1.65*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Button Name="DownloadButton" Margin="0,0,14,0" Click="Missing" ToolTip="Scan and copy missing files now" Background="{StaticResource Amber}" BorderBrush="#FFB347" Foreground="#121418">
+        <StackPanel Orientation="Horizontal">
+         <Path Data="M13,0V17 M5,10L13,18 21,10 M1,18V25H25V18" Stroke="#121418" StrokeThickness="3.3" VerticalAlignment="Center" Margin="0,0,15,0"/>
+         <TextBlock Text="Download" FontSize="26" FontWeight="Bold"/>
+        </StackPanel>
+       </Button>
+       <Button Name="CancelButton" Visibility="Collapsed" Margin="0,0,14,0" Click="Cancel" ToolTip="Cancel operation (Esc)" Background="{StaticResource Amber}" BorderBrush="#FFB347" Foreground="#121418">
+        <StackPanel Orientation="Horizontal">
+         <Rectangle Width="19" Height="19" RadiusX="2" RadiusY="2" Fill="#121418" Margin="0,0,15,0"/>
+         <TextBlock Text="Cancel" FontSize="26" FontWeight="Bold"/>
+        </StackPanel>
+       </Button>
+       <Button Name="InfoButton" Grid.Column="1" Margin="0" Click="Scan" ToolTip="Count missing files without downloading" Background="{StaticResource Steel}" BorderBrush="#BDC7CE"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="24" Text="&#xE946;" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock FontSize="25" Text="Info"/></StackPanel></Button>
+      </Grid>
+     </StackPanel>
+     <Grid Grid.Column="1" Margin="0,5,0,3">
+      <Rectangle Fill="{StaticResource GridLines}"/>
+      <Path Data="M0,14 V0 H14 M254,0 H268 V14 M268,206 V220 H254 M14,220 H0 V206" Stretch="Fill" Stroke="#879199" Margin="2" StrokeThickness="1.5"/>
+      <Line X1="0" X2="1" Y1="0" Y2="0" Stretch="Fill" Stroke="#52616D" StrokeDashArray="5 5" Height="1" VerticalAlignment="Center"/>
+      <local:CameraView x:Name="Model" Margin="0,10,0,20"/>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,9">
+       <Rectangle Width="18" Height="2" Fill="#ED8629" Margin="0,0,9,0"/>
+       <TextBlock Text="EOS 80D" Foreground="#B8C2CC" FontFamily="Bahnschrift" FontSize="13"/>
+      </StackPanel>
+     </Grid>
+    </Grid>
+   </Grid>
+  </Border>
+  <DockPanel Height="48" Margin="18,0">
+   <Rectangle DockPanel.Dock="Right" Fill="{StaticResource Stripes}" Width="65" Height="10" Margin="13,0,6,0"/>
+   <Button Name="DetailsButton" DockPanel.Dock="Left" Content="Details   ▾" Click="Toggle" Style="{StaticResource DetailsToggle}"/>
+   <TextBlock Name="Summary" Foreground="#B6C1CD" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+  </DockPanel>
+  <DockPanel Name="Details" Visibility="Collapsed" Margin="16,0,16,14" Height="330">
+   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+    <RadioButton Name="FilesTab" Width="109" Margin="0" IsChecked="True" Style="{StaticResource Tab}" Content="Files" Click="SwitchTab"/>
+    <RadioButton Name="ThumbTab" Width="157" Style="{StaticResource Tab}" Content="Thumbnails" Click="SwitchTab"/>
+    <RadioButton Name="DownloadedTab" Width="158" Style="{StaticResource Tab}" Content="Downloaded" Click="SwitchTab"/>
+    <RadioButton Name="CameraTab" Width="130" Style="{StaticResource Tab}" Content="Camera" Click="SwitchTab"/>
+    </StackPanel>
+    <TextBlock Name="HistoryCount" DockPanel.Dock="Right" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#BAC7D1" Margin="0,0,8,0"/>
+    <StackPanel Name="GalleryTools" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Right">
+     <Button Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" ToolTip="Refresh thumbnails" Click="RefreshGallery" Style="{StaticResource Bare}"/>
+     <Button Name="Previous" AutomationProperties.Name="Previous page" Style="{StaticResource Pager}" Click="TurnPage" ToolTip="Previous page"><Button.LayoutTransform><ScaleTransform ScaleX="-1"/></Button.LayoutTransform></Button>
+     <TextBlock Name="PageNumber" FontFamily="Bahnschrift" VerticalAlignment="Center" Margin="4,0"/>
+     <Button Name="Next" AutomationProperties.Name="Next page" Style="{StaticResource Pager}" Click="TurnPage" ToolTip="Next page"/>
+     <Button Content="Clear" Click="ClearSelection" Style="{StaticResource Bare}"/>
+     <Button Name="SaveTiles" Content="Download selected" Click="Selected" Padding="9,6" Margin="3,0,0,0" Background="{StaticResource Amber}" Foreground="#15191E" BorderBrush="#FFB347"/>
+    </StackPanel>
+   </DockPanel>
+   <Grid>
+   <ScrollViewer Name="CameraPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+    <StackPanel>
+     <DockPanel Margin="0,0,0,10">
+      <Button Name="RefreshCamera" DockPanel.Dock="Right" Margin="0" Content="Refresh camera" Click="RefreshBody"/>
+      <TextBlock Name="BodyState" Text="Read camera information over Wi-Fi" VerticalAlignment="Center" Foreground="#CBD4DB"/>
+     </DockPanel>
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border Background="#1C2229" CornerRadius="4" BorderBrush="#4B5660" BorderThickness="1" Margin="0,0,6,0" Padding="16,12">
+       <StackPanel>
+        <TextBlock Text="CAMERA BODY" FontFamily="Bahnschrift" Foreground="#FF9F39"/>
+        <TextBlock Name="BodyModel" FontFamily="Bahnschrift" FontSize="23" Margin="0,8,0,12" Text="EOS 80D"/>
+        <StackPanel Name="BodyReadings"/>
+       </StackPanel>
+      </Border>
+      <Border Grid.Column="1" Background="#1C2229" CornerRadius="4" BorderBrush="#4B5660" BorderThickness="1" Margin="6,0,0,0" Padding="16,12">
+       <StackPanel>
+        <TextBlock Text="POWER  /  STORAGE" FontFamily="Bahnschrift" Foreground="#FF9F39"/>
+        <StackPanel Name="PowerReadings" Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </StackPanel>
+   </ScrollViewer>
+   <Grid Name="HistoryPanel" Visibility="Collapsed">
+    <DataGrid Name="History" FontSize="13" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None" Background="#161B21" RowBackground="#20262D" Foreground="White" BorderBrush="#46515D" AlternatingRowBackground="#282F37" RowHeight="30">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Saved at" Binding="{Binding SavedAt,StringFormat=HH:mm:ss}" Width="90" MinWidth="90"/>
+      <DataGridTextColumn Header="Filename" Binding="{Binding File.Name}" Width="145" MinWidth="145"/>
+      <DataGridTextColumn Header="Bytes" Binding="{Binding File.Size,StringFormat=N0}" Width="113" MinWidth="113"/>
+      <DataGridTextColumn Header="Saved to" Binding="{Binding Destination}" Width="SizeToCells" MinWidth="538"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <TextBlock Name="EmptyHistory" Text="Completed downloads will appear here." Foreground="#B6C1CD" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Grid>
+   <ScrollViewer Name="Gallery" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+    <UniformGrid Name="Tiles" Columns="6" VerticalAlignment="Top"/>
+   </ScrollViewer>
+   <DockPanel Name="FilePanel">
+   <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+    <Button Name="SaveRows" DockPanel.Dock="Right" Content="Save selected to&#x2026;" Click="Selected" Margin="8,0,0,0"/>
+    <Button Name="ReviewButton" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="#FFB052" Click="Review"/>
+    <ComboBox Name="Filter" Foreground="#14181C" Width="220" HorizontalAlignment="Left" Padding="8,5" SelectionChanged="FilterChanged"/>
+   </DockPanel>
+   <Grid>
+   <DataGrid x:Name="Table" FontSize="13" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None" Background="#161B21" RowBackground="#20262D" Foreground="White" BorderBrush="#46515D" AlternatingRowBackground="#282F37" RowHeight="30" SelectionMode="Extended">
+    <DataGrid.RowStyle>
+     <Style TargetType="DataGridRow">
+      <Style.Triggers>
+       <DataTrigger Binding="{Binding NeedsReview}" Value="True"><Setter Property="Foreground" Value="#FFB359"/></DataTrigger>
+      </Style.Triggers>
+     </Style>
+    </DataGrid.RowStyle>
+    <DataGrid.Columns>
+     <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="167"/>
+     <DataGridTextColumn Header="Filename" Binding="{Binding File.Name}" Width="122"/>
+     <DataGridTextColumn Header="Captured" Binding="{Binding File.DateFolder}" SortMemberPath="File.Captured" Width="98"/>
+     <DataGridTextColumn Header="Camera bytes" Binding="{Binding File.Size,StringFormat=N0}" Width="105"/>
+     <DataGridTextColumn Header="Local bytes" Binding="{Binding Locations[0].Size,StringFormat=N0,FallbackValue=—}" Width="100"/>
+     <DataGridTextColumn Header="Archive path" Binding="{Binding Location}" Width="*" MinWidth="195"/>
+    </DataGrid.Columns>
+   </DataGrid>
+   <TextBlock Name="EmptyFiles" Foreground="#B6C1CD" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Press Info to scan the camera."/>
+   </Grid>
+   </DockPanel>
+   </Grid>
+  </DockPanel>
+ </StackPanel>
+ </Border>
+</Window>
+
+
+
+

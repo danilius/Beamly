@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Tests/CameraSimulator.cs" Link="CameraSimulator.cs" />
+    <ProjectReference Include="../Desktop/Desktop.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,46 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <LinearGradientBrush x:Key="Gunmetal" StartPoint=".25,0" EndPoint=".75,1">
+  <GradientStop Color="#697079" Offset="0"/><GradientStop Color="#30353B" Offset=".18"/>
+  <GradientStop Color="#1B1F24" Offset=".56"/><GradientStop Color="#383E44" Offset=".89"/><GradientStop Color="#1C2025" Offset="1"/>
+ </LinearGradientBrush>
+ <Style x:Key="Armour" TargetType="CheckBox">
+  <Setter Property="Margin" Value="3"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+   <Viewbox Height="134" Stretch="Uniform">
+    <Canvas Width="146" Height="139" Background="Transparent">
+     <Path Fill="#080A0D" Data="M1,12 L10,3 H135 L145,13 V128 L134,139 H11 L1,129Z"/>
+     <Path x:Name="Rim" Stroke="#78828D" StrokeThickness="1.2" Fill="{StaticResource Gunmetal}" Data="M1,10 L10,1 H135 L145,11 V126 L134,137 H11 L1,127Z"/>
+     <Path Stroke="#717981" Opacity=".55" Data="M4,20 L4,11 11,4 H133 L142,12 M6,127 L13,134 H133 L142,125"/>
+     <Path Fill="#101316" Stroke="#626A73" Data="M41,8H73V11H41Z M13,125H26V128H13Z M120,125H133V128H120Z"/>
+     <Path x:Name="Slashes" Fill="#AAB2BA" Data="M106,14 L112,5 H118 L112,14Z M115,14 L121,5 H127 L121,14Z M124,14 L130,5 H136 L130,14Z"/>
+     <Path x:Name="Bezel" Fill="#090C10" Stroke="#858E96" StrokeThickness="1.2" Data="M7,18 H139 V106 L130,115 H7Z"/>
+     <Image Source="{TemplateBinding Tag}" Canvas.Left="8" Canvas.Top="19" Width="130" Height="95" Stretch="Uniform">
+      <Image.Clip><PathGeometry Figures="M0,0 H130 V86 L121,95 H0 Z"/></Image.Clip>
+     </Image>
+     <TextBlock Name="Fallback" Text="No preview" Foreground="#B2BDC8" Canvas.Top="58" Width="146" TextAlignment="Center" Visibility="Collapsed"/>
+     <Path Fill="#07090B" Data="M1,11 L12,1 H37 V27 L24,39 H1Z"/>
+     <Path x:Name="Housing" Fill="{StaticResource Gunmetal}" Stroke="#90959A" Data="M1,10 L10,1 H34 V25 L23,36 H1Z"/>
+     <Rectangle Canvas.Top="8" Canvas.Left="8" Width="20" Height="20" RadiusX="3" RadiusY="3" Fill="#101316" Stroke="#878F96" StrokeThickness="1.4"/>
+     <Rectangle x:Name="Key" Canvas.Top="9" Canvas.Left="9" Width="18" Height="18" RadiusX="2" RadiusY="2" Stroke="#06090B" StrokeThickness="2" Fill="#181C20"/>
+     <Path x:Name="Check" Visibility="Collapsed" Stroke="#17140F" StrokeThickness="3.3" Data="M11,17 L16,22 25,13"/>
+     <TextBlock x:Name="Nameplate" Text="{TemplateBinding Content}" Canvas.Top="120" Canvas.Left="27" Width="92" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontFamily="Bahnschrift" FontSize="12" Foreground="#E2E7EC"/>
+    </Canvas>
+   </Viewbox>
+   <ControlTemplate.Triggers>
+    <Trigger Property="Tag" Value="{x:Null}"><Setter TargetName="Fallback" Property="Visibility" Value="Visible"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rim" Property="Stroke" Value="#FFC784"/><Setter TargetName="Key" Property="Fill" Value="#545B61"/></Trigger>
+    <Trigger Property="IsChecked" Value="True">
+     <Setter TargetName="Key" Property="Stroke" Value="#FFB124"/><Setter TargetName="Key" Property="Fill" Value="#FFAA0C"/>
+     <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+     <Setter TargetName="Rim" Property="Stroke" Value="#FF9B1A"/><Setter TargetName="Rim" Property="StrokeThickness" Value="2"/>
+     <Setter TargetName="Slashes" Property="Fill" Value="#FF990D"/>
+     <Setter TargetName="Housing" Property="Stroke" Value="#FFAD25"/>
+     <Setter TargetName="Bezel" Property="Stroke" Value="#FF9E21"/>
+     <Setter TargetName="Nameplate" Property="Foreground" Value="#FFB954"/>
+     <Setter TargetName="Rim" Property="Effect"><Setter.Value><DropShadowEffect ShadowDepth="0" BlurRadius="8" Color="#FF8000" Opacity=".9"/></Setter.Value></Setter>
+    </Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+</ResourceDictionary>
