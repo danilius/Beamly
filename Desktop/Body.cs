@@ -34,6 +34,7 @@ public partial class MainWindow
 
     void ShowBody(CameraInfo info)
     {
+        bodyLoaded = true;
         BodyModel.Text = Reading(info.Model);
         BodyReadings.Children.Clear();
         PowerReadings.Children.Clear();
@@ -126,8 +127,10 @@ public partial class MainWindow
         if (running || !Actions.IsEnabled) return;
         SetExpanded(true);
         DisplayTab(CameraTab);
-        await LoadBody();
+        await EnsureBody();
     }
+
+    Task EnsureBody() => bodyLoaded || LoadingBackground ? Task.CompletedTask : LoadBody();
 
     async Task LoadBody()
     {
@@ -141,7 +144,7 @@ public partial class MainWindow
         BodyState.Text = "Reading camera information…";
         BodyReadings.Children.Clear();
         PowerReadings.Children.Clear();
-        clockReadable = false;
+        bodyLoaded = clockReadable = false;
         BodyModel.Text = host;
         try {
             await ResolveAddress(token);
@@ -159,6 +162,7 @@ public partial class MainWindow
             ShowLink("Standby");
         } finally {
             EndOperation();
+            if (bodyLoaded) StartBackground();
             (Headline.Text,Status.Text,Amount.Text,Busy.Value) = previous;
         }
     }

@@ -18,6 +18,7 @@ public partial class MainWindow
         }
         using var cts = new CancellationTokenSource();
         var token = cts.Token;
+        bool resume = LoadingBackground;
         BeginOperation(cts, true);
         Headline.Text = "Checking archive…";
         Summary.Text = Amount.Text = "";
@@ -31,7 +32,10 @@ public partial class MainWindow
         } catch (Exception ex) {
             Headline.Text = token.IsCancellationRequested ? "Check cancelled" : "Check stopped";
             Status.Text = token.IsCancellationRequested ? "Nothing was changed." : ex.GetBaseException().Message;
-        } finally { EndOperation(); }
+        } finally {
+            EndOperation();
+            if (resume) StartBackground();
+        }
     }
 
     void ShowFormatReport(FormatReport report)

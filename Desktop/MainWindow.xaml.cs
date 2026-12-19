@@ -17,7 +17,7 @@ public partial class MainWindow : Window
     string Config => Path.Combine(Settings, "desktop.txt");
     Result[] rows = [];
     string? comparedRoot, source;
-    string host = "192.168.1.68", root = "";
+    string host = "", root = "";
     CancellationTokenSource? operation;
     bool running => operation != null;
     bool closeWhenIdle;
@@ -62,7 +62,7 @@ public partial class MainWindow : Window
         if (File.Exists(Config) && File.ReadAllLines(Config) is [var ip, var archive]) {
             host = ip;
             root = archive;
-        } else if (Directory.Exists(@"F:\EOS downloaded images")) root = @"F:\EOS downloaded images";
+        }
         Closing += (_, e) => {
             if (!running) return;
             e.Cancel = closeWhenIdle = true;
@@ -97,15 +97,15 @@ public partial class MainWindow : Window
         var tab = (RadioButton)sender;
         DisplayTab(tab);
         if (running) return;
-        if (tab == CameraTab) await LoadBody();
-        if (tab == ThumbTab && Tiles.Children.Count == 0) await LoadPage(0);
+        if (tab == CameraTab) await EnsureBody();
+        if (tab == ThumbTab && (Tiles.Children.Count == 0 || (!LoadingBackground && !PageReady(pageIndex)))) await LoadPage(pageIndex);
         if (tab == FilesTab && comparedRoot == null) await Run();
     }
 
     void SetExpanded(bool expand)
     {
         double y = Top;
-        Details.Height = Math.Clamp(SystemParameters.WorkArea.Height - 505, 150, 340);
+        Details.Height = Math.Clamp(SystemParameters.WorkArea.Height - 450, 150, 390);
         Details.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Content = expand ? "Details   ▴" : "Details   ▾";
         if (expand && y >= SystemParameters.WorkArea.Top && y < SystemParameters.WorkArea.Bottom)
@@ -181,10 +181,11 @@ public partial class MainWindow : Window
     void SaveConfig(string ip, string folder)
     {
         try {
-            if (!IPAddress.TryParse(ip, out _)) throw new IOException("Enter the camera IP address.");
+            if ((Preferences.Visibility == Visibility.Visible || ip.Length > 0) && !IPAddress.TryParse(ip, out _)) throw new IOException("Enter the camera IP address.");
             if (Archive.Visibility == Visibility.Visible && !Directory.Exists(folder)) throw new IOException("Choose an existing archive folder.");
             if (folder.Length > 0) folder = Path.GetFullPath(folder);
-            var match = Preferences.Visibility == Visibility.Visible ? candidates.FirstOrDefault(c=>c.Address==ip) : null;
+            var savingHost = Preferences.Visibility == Visibility.Visible;
+            var match = savingHost ? candidates.FirstOrDefault(c=>c.Address==ip) : null;
             var identity = match?.Id ?? (ip == host ? preferred : null);
             var oldRoot = root;
             root = folder;
@@ -198,6 +199,7 @@ public partial class MainWindow : Window
                 Lamp.Fill = Brushes.LightGreen;
                 ShowLink("Found");
             }
+            if (savingHost) StartBackground();
         } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Beamly"); }
     }
 
@@ -309,6 +311,7 @@ public partial class MainWindow : Window
 
     void BeginOperation(CancellationTokenSource cts, bool rotate)
     {
+        background?.Cancel();
         operation = cts;
         Model.Active = rotate;
         SettingsButton.IsEnabled = PathPanel.IsEnabled = DownloadButton.IsEnabled = InfoButton.IsEnabled = ThumbTab.IsEnabled = CameraTab.IsEnabled = RefreshCamera.IsEnabled = GalleryTools.IsEnabled = SaveRows.IsEnabled = SafeCheck.IsEnabled = SetClock.IsEnabled = false;
@@ -348,6 +351,7 @@ public partial class MainWindow : Window
         Status.Text = "Wake the camera and select Connect to smartphone.";
         var timer = new Stopwatch();
         int saved = 0, total = 0;
+        bool success = false;
         bool declined = false;
         int? declinedLevel = null;
         var completed = new HashSet<Entry>();
@@ -437,6 +441,7 @@ public partial class MainWindow : Window
                 Amount.Text = "";
                 Busy.Value = 100;
             }
+            success = true;
             ShowLink("Session complete");
             Lamp.Fill = Brushes.LightGreen;
         } catch(Exception ex) when (token.IsCancellationRequested && ex is OperationCanceledException or IOException or ObjectDisposedException or System.Net.Sockets.SocketException) {
@@ -456,9 +461,10 @@ public partial class MainWindow : Window
             if (selected != null && ThumbTab.IsChecked == true && completed.Count > 0) {
                 chosen.RemoveWhere(item => completed.Any(done =>
                     done.Name == item.Name && done.Size == item.Size && done.Captured == item.Captured));
-                RenderPage(pageIndex);
+                if (galleryEntries != null) RenderPage(pageIndex);
             }
             EndOperation();
+            if (success) StartBackground();
         }
     }
 }

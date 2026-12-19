@@ -20,11 +20,19 @@ public partial class MainWindow
         Directory.CreateDirectory(Settings);
         File.WriteAllLines(Config,[address,root]);
         if (identity != preferred) File.WriteAllText(CameraKey,identity?.ToString() ?? "");
-        if (address != host && (identity == null || identity != preferred)) {
-            ClearGallery();
-            Reset();
-            DisplayTab(FilesTab);
-        } else if (source == host) source = address;
+        if (address != host || (preferred != null && identity != preferred)) {
+            background?.Cancel();
+            bodyLoaded = clockReadable = SetClock.IsEnabled = false;
+            BodyReadings.Children.Clear();
+            PowerReadings.Children.Clear();
+            BodyModel.Text = address;
+            BodyState.Text = "Read camera information over Wi-Fi";
+            if (identity == null || identity != preferred) {
+                ClearGallery();
+                Reset();
+                DisplayTab(FilesTab);
+            } else if (source == host) source = address;
+        }
         host = address;
         preferred = identity;
         verifiedAt = identity == null ? default : DateTime.UtcNow;
@@ -64,6 +72,7 @@ public partial class MainWindow
                 SetAddress(camera.Address,camera.Id);
                 Lamp.Fill = Brushes.LightGreen;
                 ShowLink("Found");
+                StartBackground();
             } else {
                 Link.Text = results.Length == 0 ? "Camera not found" : "Choose camera in Settings";
             }
@@ -79,6 +88,9 @@ public partial class MainWindow
     // that filter multicast or block the camera's description endpoint.
     async Task ResolveAddress(CancellationToken token)
     {
+        // Wait for both PTP/IP channels to close before starting a foreground session.
+        await backgroundTask;
+        token.ThrowIfCancellationRequested();
         if (discover == null || DateTime.UtcNow - verifiedAt < TimeSpan.FromSeconds(15)) return;
         Link.Text = "Searching for camera…";
         FoundCamera[] results;
@@ -93,6 +105,7 @@ public partial class MainWindow
         }
         else if (results.Length > 0)
             throw new IOException("Select the camera in Settings, then save its address.");
+        if (host.Length == 0) throw new IOException("Wake the camera or enter its IP address in Settings.");
         ShowLink("Connecting");
     }
 
