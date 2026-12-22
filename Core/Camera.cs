@@ -49,7 +49,12 @@ public static class Inventory
             var candidates = index[f.Name].ToArray();
             if (candidates.Length == 0) return new Result(f, "Missing", []);
             if (f.Captured.HasValue) {
-                bool Dated(Entry x) => Path.GetFileName(Path.GetDirectoryName(x.Path.Replace('\\', '/'))) == f.DateFolder;
+                static string? Folder(Entry x) => Path.GetFileName(Path.GetDirectoryName(x.Path.Replace('\\', '/')));
+                bool Dated(Entry x) => Folder(x) == f.DateFolder;
+                candidates = candidates.Where(x => !DateOnly.TryParseExact(Folder(x), "dd_MM_yyyy",
+                    System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None,
+                    out var archivedDate) || archivedDate == f.Captured).ToArray();
+                if (candidates.Length == 0) return new Result(f, "Missing", []);
                 candidates = candidates.OrderByDescending(Dated).ToArray();
                 if (!Dated(candidates[0])) return new Result(f, "Other folder", candidates);
                 if (candidates.Count(Dated) > 1) return new Result(f, "Ambiguous", candidates);

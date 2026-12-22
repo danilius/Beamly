@@ -140,7 +140,8 @@ try {
     Check(conflict.Status == "Possibly incomplete" && conflict.Locations.Select(x => x.Size).Order().SequenceEqual([1L, 2L]));
     Check(Inventory.Compare(files, [new(files[0].Name, null, "02_12_2026/IMG_0001.CR2")])[0].Status == "Unknown size");
     Check(Inventory.Compare([files[0] with { Captured = null }], Inventory.Local(root.FullName))[0].Status == "Ambiguous");
-    Check(Inventory.Compare([files[0]], [new(files[0].Name, 2, "02_12_2019/IMG_0001.CR2")])[0].Status == "Other folder");
+    Check(Inventory.Compare([files[0]], [new(files[0].Name, 2, "02_12_2019/IMG_0001.CR2")])[0].Status == "Missing");
+    Check(Inventory.Compare([files[0]], [new(files[0].Name, 2, "Unsorted/IMG_0001.CR2")])[0].Status == "Other folder");
     var trailer = new byte[100];
     trailer[0] = trailer[^2] = 255;
     trailer[1] = trailer[^1] = 217;
@@ -190,12 +191,17 @@ try {
     Check(File.ReadAllBytes(target).SequenceEqual(payload));
     foreach (bool disconnect in new[] { true, false }) {
         var batchRoot = Path.Combine(root.FullName, disconnect ? "partial" : "full");
+        var earlierFolder = Directory.CreateDirectory(Path.Combine(batchRoot, "02_12_2019"));
+        var earlierFile = Path.Combine(earlierFolder.FullName, "IMG_0001.CR2");
+        File.WriteAllBytes(earlierFile, [42]);
         fake = simulator.Simulate(payload, disconnect, true);
         try {
-            int saved = camera.Batch(batchRoot, items => items.Take(2));
+            int saved = camera.Batch(batchRoot, items => Inventory.Compare(items.Take(2), Inventory.Local(batchRoot))
+                .Where(row => row.Status == "Missing").Select(row => row.File));
             Check(!disconnect && saved == 2);
         } catch (EndOfStreamException) when (disconnect) { }
         await fake;
+        Check(File.ReadAllBytes(earlierFile).SequenceEqual(new byte[] { 42 }));
         Check(File.ReadAllBytes(Path.Combine(batchRoot, "02_12_2026", "IMG_0001.CR2")).SequenceEqual(payload));
         Check(File.Exists(Path.Combine(batchRoot, "Undated", "IMG_0001.JPG")) == !disconnect);
         Check(!Directory.EnumerateFiles(batchRoot, "*.part", SearchOption.AllDirectories).Any());
