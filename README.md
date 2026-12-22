@@ -9,7 +9,7 @@ Beamly reads Canon EOS cameras over Wi-Fi without EOS Utility. It is developed a
 | App | Release | |
 |---|---|---|
 | **Android** (8 or later, 64-bit) | [Beamly for Android 1.0.0](https://github.com/danilius/Beamly/releases/tag/android-v1.0.0) | Download the APK on your phone and open it. |
-| **Windows** (64-bit) | [Beamly for Windows 1.0.0](https://github.com/danilius/Beamly/releases/tag/windows-v1.0.0) | Download the `.exe` and run it; .NET is included. |
+| **Windows** (64-bit) | [Beamly for Windows 1.0.1](https://github.com/danilius/Beamly/releases/tag/windows-v1.0.1) | Download the `.exe` and run it; .NET is included. |
 
 New to Beamly? The [wiki](https://github.com/danilius/Beamly/wiki) explains how to connect the camera and use each app.
 
@@ -42,7 +42,7 @@ dotnet run --project Cli -- missing 192.168.1.68 "F:\EOS downloaded images"
 dotnet run --project Cli -- recheck Cli/bin/Report/net10.0/results.txt "F:\EOS downloaded images"
 ```
 
-The missing command immediately copies files whose names are absent throughout the archive. Use an ordinary scan first to preview. Recheck only reads the report and archive.
+The missing command copies files marked Missing, including dated photos whose filename appears only in folders for other dates. Use an ordinary scan first to preview. Recheck only reads the report and archive.
 
 ## Download one file on Windows
 
@@ -64,7 +64,7 @@ Each invocation opens a new session and scans for a unique filename. If the came
 4. Check a known CR2 and JPEG against the card. Then run again with the parent archive folder selected. Android uses the system folder picker for phone storage or an installed document provider. It cannot automatically see a PC drive.
 5. If pairing fails, note the exact message and camera screen. Check both devices are on the same network without wireless client isolation. The prototype uses PTP/IP TCP port 15740 and standard storage, handle and object info operations. Canon-specific negotiation may still be needed.
 
-When a capture date is available, Windows looks for the filename inside the corresponding dated folder. Same-name files elsewhere are reported as Other folder if the dated copy is absent. Multiple eligible paths are ambiguous. A match means equal byte counts for the chosen candidate. It does not prove identical content. The CLI shows alternative paths below the preferred path. Windows skips links and junctions.
+When a capture date is available, Beamly looks for the filename in its corresponding `dd_MM_yyyy` folder. If the only same-name files are in folders for different dates, Download copies the camera file into its own date folder. A same-name file in a folder without a recognized date still triggers Other folder review if the dated copy is absent. Multiple eligible paths are ambiguous. A match means equal byte counts for the chosen candidate. It does not prove identical content. The CLI shows alternative paths below the preferred path. Windows skips links and junctions.
 
 For larger CR2 files, Windows checks the observed Canon optional data header and footer, declared lengths and end markers. A valid trailer does not establish whether the original bytes changed. A shorter copy is flagged as possibly incomplete. Neither classification is automatically downloaded. Keep the card until the archive is independently verified.
 
